@@ -8,13 +8,13 @@ Modern installer:
 
 ```text
 apps\cliply-installer\src-tauri\target\release\cliply-modern-installer.exe
-GitHub Release: Cliply_0.4.1-beta.13_x64-modern-installer.exe
+GitHub Release: Cliply_0.4.1-beta.14_x64-modern-installer.exe
 ```
 
 Signed NSIS fallback asset:
 
 ```text
-src-tauri\target\release\bundle\nsis\Cliply_0.4.1-beta.13_x64-setup.exe
+src-tauri\target\release\bundle\nsis\Cliply_0.4.1-beta.14_x64-setup.exe
 ```
 
 ## Build Command
@@ -55,15 +55,15 @@ object:
 
 ```json
 {
-  "version": "0.4.1-beta.13",
+  "version": "0.4.1-beta.14",
   "notes": "Release notes",
   "published_at": "2026-05-10T00:00:00Z",
   "modernInstaller": {
-    "version": "0.4.1-beta.13",
+    "version": "0.4.1-beta.14",
     "notes": "Release notes",
     "published_at": "2026-05-10T00:00:00Z",
-    "name": "Cliply_0.4.1-beta.13_x64-modern-installer.exe",
-    "url": "https://github.com/Earl9/cliply/releases/download/v0.4.1-beta.13/Cliply_0.4.1-beta.13_x64-modern-installer.exe",
+    "name": "Cliply_0.4.1-beta.14_x64-modern-installer.exe",
+    "url": "https://github.com/Earl9/cliply/releases/download/v0.4.1-beta.14/Cliply_0.4.1-beta.14_x64-modern-installer.exe",
     "sha256": "<64 hex characters>"
   }
 }

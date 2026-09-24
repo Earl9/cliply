@@ -7,6 +7,8 @@ semantic versioning where practical during the beta period.
 
 ## Unreleased
 
+## 0.4.1-beta.14 - 2026-09-24
+
 ### Fixed
 
 - Clipboard list, detail, and search queries use indexed content lookups;
