@@ -27,6 +27,7 @@ const KEY_LAUNCH_AT_STARTUP: &str = "launch_at_startup";
 const KEY_START_MINIMIZED: &str = "start_minimized";
 const KEY_FOCUS_SEARCH_ON_OPEN: &str = "focus_search_on_open";
 const KEY_CLOSE_AFTER_PASTE: &str = "close_after_paste";
+const KEY_IMAGE_PASTE_FILE_FALLBACK: &str = "image_paste_file_fallback";
 const KEY_IGNORE_DUPLICATE: &str = "ignore_duplicate";
 const KEY_SAVE_IMAGES: &str = "save_images";
 const KEY_SAVE_HTML: &str = "save_html";
@@ -49,7 +50,7 @@ pub fn get_settings(app: &AppHandle) -> Result<CliplySettings, CliplyError> {
         return Ok(settings);
     }
 
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let settings = load_settings(&connection)?;
     store_cached_settings(&settings);
     Ok(settings)
@@ -59,7 +60,7 @@ pub fn update_settings(
     app: &AppHandle,
     settings: CliplySettings,
 ) -> Result<CliplySettings, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let previous_settings = load_settings(&connection).unwrap_or_else(|_| default_settings());
     if previous_settings.global_shortcut != settings.global_shortcut {
         if let Err(error) = shortcuts::register_user_shortcut(app, &settings.global_shortcut) {
@@ -151,6 +152,8 @@ fn load_settings(connection: &Connection) -> Result<CliplySettings, CliplyError>
             .unwrap_or(default.focus_search_on_open),
         close_after_paste: get_value(connection, KEY_CLOSE_AFTER_PASTE)?
             .unwrap_or(default.close_after_paste),
+        image_paste_file_fallback: get_value(connection, KEY_IMAGE_PASTE_FILE_FALLBACK)?
+            .unwrap_or(default.image_paste_file_fallback),
         ignore_duplicate: get_value(connection, KEY_IGNORE_DUPLICATE)?
             .unwrap_or(default.ignore_duplicate),
         save_images: get_value(connection, KEY_SAVE_IMAGES)?.unwrap_or(default.save_images),
@@ -192,6 +195,11 @@ fn save_settings(connection: &Connection, settings: &CliplySettings) -> Result<(
         connection,
         KEY_CLOSE_AFTER_PASTE,
         settings.close_after_paste,
+    )?;
+    set_value(
+        connection,
+        KEY_IMAGE_PASTE_FILE_FALLBACK,
+        settings.image_paste_file_fallback,
     )?;
     set_value(connection, KEY_IGNORE_DUPLICATE, settings.ignore_duplicate)?;
     set_value(connection, KEY_SAVE_IMAGES, settings.save_images)?;

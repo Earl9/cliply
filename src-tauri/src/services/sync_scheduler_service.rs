@@ -1,6 +1,7 @@
 use crate::error::CliplyError;
 use crate::logger;
 use crate::services::remote_sync_service;
+use crate::services::sync_control::SyncCancellation;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -16,6 +17,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 struct SchedulerSignal {
     running: Mutex<bool>,
     wake: Condvar,
+    cancellation: SyncCancellation,
 }
 
 impl SchedulerSignal {
@@ -23,6 +25,7 @@ impl SchedulerSignal {
         Self {
             running: Mutex::new(true),
             wake: Condvar::new(),
+            cancellation: SyncCancellation::default(),
         }
     }
 
@@ -50,6 +53,7 @@ impl SchedulerSignal {
     }
 
     fn stop(&self) {
+        self.cancellation.cancel();
         let mut running = self
             .running
             .lock()
@@ -88,7 +92,7 @@ pub fn start_auto_sync_scheduler(app: AppHandle) -> Result<AutoSyncSchedulerShut
             let mut last_error_message = String::new();
 
             while thread_signal.is_running() {
-                match remote_sync_service::run_auto_sync_cycle(&app) {
+                match remote_sync_service::run_auto_sync_cycle(&app, thread_signal.cancellation.clone()) {
                     Ok(Some(result)) => {
                         consecutive_failures = 0;
                         last_error_message.clear();

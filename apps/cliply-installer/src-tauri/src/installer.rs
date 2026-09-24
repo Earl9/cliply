@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -39,9 +39,7 @@ pub enum InstallError {
         path: String,
         source: std::io::Error,
     },
-    #[error(
-        "程序文件仍被占用，更新未完成。请关闭 Cliply 后重试；如仍失败，请重启 Windows。"
-    )]
+    #[error("程序文件仍被占用，更新未完成。请关闭 Cliply 后重试；如仍失败，请重启 Windows。")]
     ReplaceLockedFile {
         path: String,
         source: std::io::Error,
@@ -255,11 +253,44 @@ pub fn launch_cliply(install_dir: String) -> InstallResult<()> {
         .map_err(InstallError::Launch)
 }
 
+/// 安装器日志目录：与主应用数据目录分开，避免卸载时被一并删除或与之混淆。
+pub fn install_log_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|dir| PathBuf::from(dir).join("com.cliply.installer"))
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\Cliply\installer"))
+}
+
+/// 追加一条安装器日志（含秒级时间戳）。
+///
+/// 安装器此前不落盘任何日志：界面一旦关闭，失败上下文就丢失了。这里把每一步进度和
+/// 失败原因写入 `%LOCALAPPDATA%\com.cliply.installer\installer.log`，配合界面上的
+/// 「查看日志」入口，用户与支持人员都能看到真实的故障现场。写日志失败不影响安装流程。
+pub fn append_install_log(entry: &str) {
+    append_install_log_at(&install_log_dir().join("installer.log"), entry);
+}
+
+/// 真正的写入逻辑：独立出来便于测试在不碰用户目录的情况下验证格式与追加语义。
+fn append_install_log_at(path: &Path, entry: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "[{seconds}] {entry}");
+    }
+}
+
+/// 记录失败原因并把给用户看的文案返回给前端。
+pub fn record_failure(action: &str, error: &InstallError) -> String {
+    append_install_log(&format!("{action}失败：{error}"));
+    error.to_string()
+}
+
 pub fn open_installer_log_directory() -> InstallResult<()> {
-    let dir = user_data_dirs()
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\Cliply"));
+    let dir = install_log_dir();
     fs::create_dir_all(&dir).map_err(|source| InstallError::CreateDir {
         path: dir.to_string_lossy().to_string(),
         source,
@@ -705,7 +736,15 @@ fn clear_readonly(path: &Path) {
 
     let mut permissions = metadata.permissions();
     if permissions.readonly() {
+        // Windows clears a file attribute; Unix below only adds owner-write.
+        #[cfg(windows)]
+        #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode(permissions.mode() | 0o200);
+        }
         let _ = fs::set_permissions(path, permissions);
     }
 }
@@ -789,6 +828,48 @@ mod tests {
 
     const FILE_SHARE_READ: u32 = 0x0000_0001;
 
+    #[test]
+    fn appended_entries_carry_a_timestamp_and_do_not_overwrite_earlier_lines() {
+        let root =
+            std::env::temp_dir().join(format!("cliply-installer-log-test-{}", std::process::id()));
+        let path = root.join("installer.log");
+        let _ = fs::remove_dir_all(&root);
+
+        append_install_log_at(&path, "安装 24%｜正在复制 Cliply 程序文件");
+        append_install_log_at(&path, "安装 55%｜正在写入安装信息");
+        append_install_log_at(&path, "安装失败：程序文件仍被占用，更新未完成。");
+
+        let content = fs::read_to_string(&path).expect("installer log should be written");
+        let lines: Vec<&str> = content.lines().collect();
+        assert_eq!(lines.len(), 3, "每次写入都应追加一行：{content}");
+        for line in &lines {
+            assert!(line.starts_with('['), "缺少时间戳：{line}");
+        }
+        assert!(lines[0].ends_with("正在复制 Cliply 程序文件"));
+        assert!(lines[2].ends_with("安装失败：程序文件仍被占用，更新未完成。"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// 安装器日志必须留在自己的目录里：写进主应用数据目录会在卸载时被一并删除，
+    /// 而卸载失败恰恰是最需要日志的场景。
+    #[test]
+    fn the_installer_keeps_its_logs_out_of_the_application_data_directory() {
+        let dir = install_log_dir();
+        assert!(
+            dir.ends_with("com.cliply.installer"),
+            "安装器日志不应写进主应用数据目录：{}",
+            dir.display()
+        );
+    }
+
+    #[test]
+    fn record_failure_returns_the_localized_message_for_the_user() {
+        assert_eq!(
+            record_failure("安装", &InstallError::EmptyInstallDir),
+            "请选择安装目录"
+        );
+    }
     #[test]
     fn atomic_replacement_waits_for_a_transient_file_lock() {
         let unique = SystemTime::now()

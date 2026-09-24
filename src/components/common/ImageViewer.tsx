@@ -33,7 +33,7 @@ export function ImageViewer({ item, onClose }: ImageViewerProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] grid grid-rows-[48px_1fr] bg-black/75"
+      className="fixed inset-0 z-[60] grid grid-cols-[minmax(0,1fr)] grid-rows-[48px_1fr] bg-black/75"
       onPointerDown={onClose}
     >
       <header

@@ -30,3 +30,10 @@ windows = { version = "0.61", features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging"
 ] }
+
+[profile.release]
+# 发布产物：开启 LTO 并单 codegen 单元以缩小体积、提升运行性能。
+# 说明：未启用 panic="abort"（会改变 catch_unwind/Drop 语义，需另行评估）。
+codegen-units = 1
+lto = "fat"
+strip = "symbols"

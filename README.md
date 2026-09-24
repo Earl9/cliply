@@ -28,30 +28,48 @@ installer validation, and sync reliability.
 **Clipboard history**
 
 - Text, link, code snippet, and image history
-- Fast search with type filters, pinned items, and detail preview
-- Paste, copy, and paste as plain text back to the previous app
+- Instant search with type filters (all, text, link, image, code, pinned),
+  pinned items, and a detail preview
+- Paste back to the previous app, copy with `Ctrl + C`, or paste as plain text
+  with `Shift + Enter`
+- Image items also carry the image file and its path, so terminals and CLI
+  tools (Codex CLI, Claude Code, etc.) can paste them directly
+- Image items open in a built-in viewer
+- Image and HTML capture can be turned off
 
 **Privacy and local storage**
 
-- Local SQLite storage with configurable retention and duplicate handling
-- Sensitive content such as passwords and verification codes is masked by default
-- Copies from common password managers are ignored by default (configurable)
+- Clipboard history lives in a local SQLite database with a configurable size
+  limit, automatic cleanup, and duplicate handling
+- Capture can be paused at any time from the window or the tray menu
+
+**Window and tray**
+
+- Global shortcut to open the window (default `Ctrl + Shift + V`, customizable)
+- Always-on-top window and system tray menu
+- Start on boot, start minimized to tray, and a switch to pause capture
 
 **Appearance**
 
-- Light, dark, and system-follow themes with customizable accent colors
-- Windows-friendly UI controls and system tray integration
+- Light, dark, and system-follow themes, 13 built-in color schemes, and a
+  customizable accent color
 
 **Sync**
 
 - Encrypted `.cliply-sync` package import and export
 - Sync through user-controlled storage: Local Folder, WebDAV, FTP, and FTPS
-- Auto sync with configurable intervals and image sync modes
+- Automatic sync with configurable intervals, an inspectable sync queue, and
+  four image sync modes (skip images, compressed preview, original, original
+  plus preview)
 
 **Install and updates**
 
 - Windows installer with install, update, uninstall, startup, and data-retention controls
-- One-click in-app updates from the About tab: automatic download, SHA-256 verification, and Modern Installer launch
+- One-click in-app updates from the About tab: automatic download, SHA-256
+  verification, and Modern Installer launch — on the beta or stable channel,
+  checked daily, weekly, or manually
+- Diagnostics in the About tab: version, database size, record count, data and
+  log locations, and recent errors
 
 ## Keyboard Shortcuts
 
@@ -61,10 +79,15 @@ installer validation, and sync reliability.
 | `↑` / `↓` | Select an item |
 | `Enter` | Paste the selected item |
 | `Shift + Enter` | Paste as plain text |
+| `Ctrl + C` | Copy the selected item to the clipboard |
 | `Ctrl + P` | Pin or unpin the selected item |
 | `Delete` | Delete the selected item |
 | `Ctrl + K` | Focus the search box |
-| `Esc` | Close the window |
+| `Esc` | Step back: close the image viewer, close the context menu, clear the search box, then hide the window |
+
+`Ctrl + C` keeps the native behavior while you are typing in a field or have
+text selected on the page. The global shortcut can be changed in
+**Settings → Shortcuts**.
 
 ## Privacy
 
@@ -73,7 +96,7 @@ Cliply is local-first by design:
 - Clipboard history is stored locally on your Windows machine.
 - Cliply does not require an account.
 - Cliply does not provide or use a hosted cloud service for your clipboard data.
-- Sensitive content such as passwords and verification codes is masked by default.
+- Capture can be paused at any time from the window or the tray menu.
 - Sync packages are encrypted before they are written to disk or uploaded to a
   provider you configure.
 - Remote sync providers receive encrypted sync packages, not plaintext
@@ -117,8 +140,8 @@ If automatic installation fails, download the full
 
 ## Development
 
-Prerequisites: Windows 10/11, Node.js 20.19+ or 22+, and Rust with the MSVC
-toolchain.
+Prerequisites: Windows 10/11, the latest Node.js 22 LTS release, and the current
+stable Rust release with the MSVC toolchain.
 
 Clone the repository:
 
@@ -139,18 +162,16 @@ Run the desktop app in development:
 npm run tauri dev
 ```
 
-Type-check and build the frontend:
+Checks (these are the commands CI runs):
 
-```powershell
-npm run typecheck
-npm run build
-```
-
-Run backend checks:
-
-```powershell
-cargo check --manifest-path .\src-tauri\Cargo.toml
-```
+| Command | Purpose |
+| --- | --- |
+| `npm run typecheck` | TypeScript type-check (`npm run lint` is an alias) |
+| `npm run test` | Frontend tests (Vitest + Testing Library) |
+| `npm run build` | Type-check and build the frontend bundle |
+| `cargo fmt --manifest-path .\src-tauri\Cargo.toml -- --check` | Rust formatting |
+| `cargo check --manifest-path .\src-tauri\Cargo.toml` | Rust compile check |
+| `cargo test --manifest-path .\src-tauri\Cargo.toml` | Rust tests |
 
 Build the modern installer (the NSIS fallback installer can be built with
 `npm run build:tauri-nsis`):
@@ -159,23 +180,42 @@ Build the modern installer (the NSIS fallback installer can be built with
 npm run build:modern-installer
 ```
 
+The modern installer is a second Tauri app under `apps/cliply-installer` with
+its own dependencies, so run `npm install` in that directory once before
+building it. Other scripts: `npm run dev` (frontend only), `npm run preview`,
+`npm run build:installer` (NSIS-based installer), and `npm run build:msi`.
+
 ## Documentation
+
+Project documents:
 
 - [Privacy Policy](PRIVACY.md)
 - [Security Policy](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing Guide](CONTRIBUTING.md)
+- [Roadmap](ROADMAP.md)
+- [Design System](DESIGN.md)
+
+Engineering notes:
+
 - [Installer Notes](docs/installer.md)
 - [Sync Design](docs/sync-design.md)
 - [Privacy And Logs](docs/privacy-and-logs.md)
+- [Provider Testing](docs/provider-testing.md)
+- [Release Checklist](docs/release-checklist.md)
+- [Manual Test Checklist](docs/manual-test-checklist.md)
+- [Performance Optimization](docs/performance-optimization.md)
+
+`docs/` also keeps the manual test checklists and stabilization results of past
+releases.
 
 ## Tech Stack
 
 - Desktop shell: Tauri v2
-- Frontend: React, TypeScript, Vite, Tailwind CSS
+- Frontend: React 19, TypeScript, Vite, Tailwind CSS v4, `lucide-react` icons
 - Backend: Rust
 - Storage: SQLite via `rusqlite`
-- Sync crypto: AES-GCM with Argon2 key derivation
+- Sync crypto: AES-256-GCM with Argon2id key derivation
 - Installer: Tauri app-based modern installer plus NSIS fallback
 
 ## License

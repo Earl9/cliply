@@ -70,7 +70,7 @@ pub fn start_blob_cleanup_task(app: AppHandle) {
 }
 
 pub fn run_blob_cleanup(app: &AppHandle) -> Result<BlobCleanupResult, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let mut result = BlobCleanupResult::default();
 
     remove_deleted_item_files(&connection, &mut result)?;

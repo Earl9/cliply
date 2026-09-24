@@ -7,6 +7,42 @@ semantic versioning where practical during the beta period.
 
 ## Unreleased
 
+### Fixed
+
+- Clipboard list, detail, and search queries use indexed content lookups;
+  clipboard inserts and pin changes commit their related writes atomically.
+- Image sync scans past existing local files and retries missing downloads
+  even when no new snapshots arrive. Failed image preparation cleans up new files.
+- Clearing a pending search restores the normal list, and stale snapshots
+  preserve newer clipboard events and deletions. External search changes cancel
+  pending input debounce callbacks.
+- Settings can close and reopen without changing the component's hook order.
+- FTP/FTPS control and passive data connections have read/write timeouts,
+  and background sync observes cooperative cancellation.
+- Long code previews have bounded content and DOM size. Installation and
+  uninstallation run on blocking workers while progress events update the UI.
+- Very long single-line clipboard text no longer breaks the detail pane
+  layout. The pane grids now pin an explicit single column, so a long title
+  truncates with an ellipsis instead of stretching the whole window, and text
+  previews wrap long unbroken tokens (URLs, long commands) instead of
+  overflowing horizontally.
+
+### Changed
+
+- Split command handlers, clipboard queries/writes/retention, list state, and
+  sync settings into focused modules. CI now checks frontend regressions and
+  installer builds/tests alongside strict Rust formatting and Clippy checks.
+
+### Added
+
+- Image items pasted or copied from Cliply now also carry the image as a real
+  file (CF_HDROP) and its absolute path as text (CF_UNICODETEXT). Terminals
+  and CLI tools that only read clipboard text (Codex CLI, Claude Code, etc.)
+  can paste image items directly instead of failing silently. The behavior can
+  be turned off with the new "图片附带文件路径（供终端和 CLI 粘贴）" setting.
+- Plain-text paste (Shift+Enter) on image items now pastes the image's file
+  path, which previously was unavailable for image items.
+
 ## 0.4.1-beta.13 - 2026-08-30
 
 ### Changed

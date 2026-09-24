@@ -138,7 +138,7 @@ export function TitleBar({
               <MenuButton onClick={() => runMenuAction(onToggleMonitoring)}>
                 {monitoringPaused ? "恢复监听" : "暂停监听"}
               </MenuButton>
-              <MenuButton onClick={() => runMenuAction(onClearHistory)}>清空历史记录</MenuButton>
+              <MenuButton onClick={() => runMenuAction(onClearHistory)}>清空未固定记录</MenuButton>
               <MenuButton onClick={() => runMenuAction(onOpenAbout)}>关于 Cliply</MenuButton>
             </div>
           ) : null}
@@ -159,7 +159,7 @@ export function TitleBar({
           {maximized ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
         </TitleBarButton>
         <TitleBarButton
-          label="关闭"
+          label="隐藏窗口"
           variant="danger"
           onMouseDown={(event) => event.stopPropagation()}
           onClick={() => void hideMainWindow()}

@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type { ClipboardFilter, ClipboardItem, ClipboardItemType } from "@/lib/clipboardTypes";
-import { mockClipboardItems } from "@/lib/mockClipboardItems";
+import { loadDevelopmentMockItems } from "@/lib/devMockData";
 
 export type ClipboardItemDto = {
   id: string;
@@ -68,7 +68,8 @@ export async function listClipboardItems({
 
 export async function getClipboardItemDetail(id: string): Promise<ClipboardItem | null> {
   if (!isTauri()) {
-    return mockClipboardItems.find((item) => item.id === id) ?? null;
+    const items = await loadDevelopmentMockItems();
+    return items.find((item) => item.id === id) ?? null;
   }
 
   const detail = await invoke<ClipboardItemDetailDto>("get_clipboard_item_detail", { id });
@@ -129,10 +130,11 @@ export async function pastePlainText(id: string): Promise<void> {
   await invoke<void>("paste_plain_text", { id });
 }
 
-function listMockClipboardItems({ query, filter }: ListClipboardItemsOptions) {
+async function listMockClipboardItems({ query, filter }: ListClipboardItemsOptions) {
   const normalizedQuery = query.trim().toLowerCase();
+  const items = await loadDevelopmentMockItems();
 
-  return mockClipboardItems.filter((item) => {
+  return items.filter((item) => {
     const matchesFilter =
       filter === "all" || (filter === "pinned" ? item.isPinned : item.type === filter);
 

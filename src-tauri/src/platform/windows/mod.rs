@@ -75,7 +75,7 @@ pub fn open_url(url: &str) -> Result<(), CliplyError> {
         Ok(())
     } else {
         Err(CliplyError::PlatformUnavailable(format!(
-            "failed to open url with ShellExecuteW: {result}"
+            "无法打开链接，请检查系统默认浏览器设置。（错误代码：{result}）"
         )))
     }
 }
@@ -113,7 +113,7 @@ fn read_registry_string(
         return None;
     }
 
-    let mut buffer = vec![0u16; (byte_len as usize + 1) / 2];
+    let mut buffer = vec![0u16; (byte_len as usize).div_ceil(2)];
     let query_result = unsafe {
         RegQueryValueExW(
             key,

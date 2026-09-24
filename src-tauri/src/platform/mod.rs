@@ -41,6 +41,10 @@ pub struct ClipboardWritePayload {
     pub text: Option<String>,
     pub html: Option<String>,
     pub image_path: Option<String>,
+    /// Additionally publish the image as a real file (CF_HDROP) and its
+    /// absolute path as CF_UNICODETEXT so terminals and CLI tools (which only
+    /// read text) can paste image items.
+    pub image_file_fallback: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -62,7 +66,7 @@ pub trait ClipboardPlatform {
 pub fn start_clipboard_listener(app: AppHandle) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::clipboard_listener::start_listener(app);
+        windows::clipboard_listener::start_listener(app)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -75,7 +79,7 @@ pub fn start_clipboard_listener(app: AppHandle) -> Result<(), CliplyError> {
 pub fn stop_clipboard_listener() -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::clipboard_listener::stop_listener();
+        windows::clipboard_listener::stop_listener()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -87,7 +91,7 @@ pub fn stop_clipboard_listener() -> Result<(), CliplyError> {
 pub fn read_current_clipboard() -> Result<Option<ClipboardSnapshot>, CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::clipboard_reader::read_current_snapshot();
+        windows::clipboard_reader::read_current_snapshot()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -99,7 +103,7 @@ pub fn read_current_clipboard() -> Result<Option<ClipboardSnapshot>, CliplyError
 pub fn get_foreground_app() -> Option<ForegroundAppInfo> {
     #[cfg(target_os = "windows")]
     {
-        return windows::foreground_window::current_foreground_app();
+        windows::foreground_window::current_foreground_app()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -114,7 +118,7 @@ pub fn write_clipboard_payload(
 ) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::clipboard_writer::write_payload(payload, owner_window);
+        windows::clipboard_writer::write_payload(payload, owner_window)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -128,7 +132,7 @@ pub fn write_clipboard_payload(
 pub fn paste_to_foreground() -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::paste_simulator::simulate_ctrl_v();
+        windows::paste_simulator::simulate_ctrl_v()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -152,7 +156,7 @@ pub fn remember_paste_target(excluded_window: Option<isize>) {
 pub fn restore_paste_target() -> bool {
     #[cfg(target_os = "windows")]
     {
-        return windows::foreground_window::restore_paste_target();
+        windows::foreground_window::restore_paste_target()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -164,7 +168,7 @@ pub fn restore_paste_target() -> bool {
 pub fn set_launch_at_startup(enabled: bool, start_minimized: bool) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::startup::set_launch_at_startup(enabled, start_minimized);
+        windows::startup::set_launch_at_startup(enabled, start_minimized)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -178,7 +182,7 @@ pub fn set_launch_at_startup(enabled: bool, start_minimized: bool) -> Result<(),
 pub fn read_launch_at_startup() -> Result<Option<bool>, CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::startup::read_launch_at_startup();
+        windows::startup::read_launch_at_startup()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -190,7 +194,7 @@ pub fn read_launch_at_startup() -> Result<Option<bool>, CliplyError> {
 pub fn read_install_dir_from_registry() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
-        return windows::read_install_dir_from_registry();
+        windows::read_install_dir_from_registry()
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -202,7 +206,7 @@ pub fn read_install_dir_from_registry() -> Option<String> {
 pub fn open_url(url: &str) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows::open_url(url);
+        windows::open_url(url)
     }
 
     #[cfg(target_os = "macos")]

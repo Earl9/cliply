@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Cliply is currently in `v0.4.0-beta.1` stabilization. Until a stable release is
+Cliply is currently in `v0.4.1-beta` stabilization. Until a stable release is
 published, security fixes are made on the main development branch.
 
 | Version | Supported |

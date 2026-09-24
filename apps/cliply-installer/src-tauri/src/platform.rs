@@ -276,7 +276,12 @@ mod windows_impl {
         match std::fs::remove_dir(&folder) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            Err(error)
+                if error.raw_os_error()
+                    == Some(windows::Win32::Foundation::ERROR_DIR_NOT_EMPTY.0 as i32) =>
+            {
+                Ok(())
+            }
             Err(error) => Err(PlatformError::Shortcut {
                 path: folder.to_string_lossy().to_string(),
                 message: error.to_string(),

@@ -20,7 +20,7 @@ export function ClipboardActions({ item, onAction }: ClipboardActionsProps) {
   }> = [
     { label: "复制", keys: ["Ctrl", "C"], icon: Copy, kind: "copy", disabled: !availability.copy },
     {
-      label: "无格式粘贴",
+      label: item.type === "image" ? "粘贴图片路径" : "无格式粘贴",
       keys: ["Shift", "Enter"],
       icon: Type,
       kind: "pastePlain",
@@ -44,7 +44,7 @@ export function ClipboardActions({ item, onAction }: ClipboardActionsProps) {
             type="button"
             disabled={action.disabled}
             onClick={() => onAction(action.kind)}
-            title={`${action.label} (${action.keys.join("+")})`}
+            title={`${action.label}（${action.keys.join(" + ")}）`}
             className={clsx(
               "cliply-action-button cliply-interactive flex h-8 min-w-0 shrink items-center gap-1.5 rounded-md px-2.5 text-[12px] text-[color:var(--cliply-body-text)]",
               "border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-surface-raised)] hover:border-[color:var(--cliply-border)] hover:bg-[color:var(--cliply-muted-bg)] hover:text-[color:var(--cliply-text)]",
@@ -63,7 +63,7 @@ export function ClipboardActions({ item, onAction }: ClipboardActionsProps) {
       <button
         type="button"
         onClick={() => onAction("delete")}
-        title="删除 (Del)"
+        title="删除（Delete）"
         className={clsx(
           "cliply-action-button cliply-interactive flex size-8 shrink-0 items-center justify-center rounded-md border border-transparent text-[color:var(--cliply-muted)]",
           "hover:bg-[color:var(--cliply-danger-soft)] hover:text-[color:var(--cliply-danger)]",
@@ -78,7 +78,7 @@ export function ClipboardActions({ item, onAction }: ClipboardActionsProps) {
         disabled={!availability.paste}
         onClick={() => onAction("paste")}
         data-primary="true"
-        title="粘贴 (Enter)"
+        title="粘贴（Enter）"
         className={clsx(
           "cliply-action-button cliply-interactive ml-auto flex h-9 shrink-0 items-center gap-2 rounded-md px-4 text-[12px] font-semibold",
           "bg-[color:var(--cliply-primary)] text-[color:var(--cliply-primary-action-text)] hover:bg-[color:var(--cliply-primary-hover)] active:bg-[color:var(--cliply-primary-active)]",

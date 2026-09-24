@@ -116,7 +116,7 @@ pub fn load_sync_export_checkpoint(
 }
 
 pub fn abandon_sync_queue(app: &AppHandle) -> Result<SyncQueueAbandonResult, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let abandoned_at = current_timestamp()?;
     abandon_sync_queue_at(&mut connection, &abandoned_at)
 }

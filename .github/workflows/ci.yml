@@ -44,7 +44,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Install dependencies
         run: npm ci
@@ -52,8 +52,11 @@ jobs:
       - name: Rust format check
         run: cargo fmt --manifest-path .\src-tauri\Cargo.toml -- --check
 
-      - name: Frontend static check
-        run: npm run lint
+      - name: Installer format check
+        run: cargo fmt --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml -- --check
+
+      - name: Rust static analysis
+        run: cargo clippy --manifest-path .\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
 
   typecheck:
     name: Typecheck
@@ -78,7 +81,13 @@ jobs:
         run: npm run typecheck
 
       - name: Rust check
-        run: cargo check --manifest-path .\src-tauri\Cargo.toml
+        run: cargo check --manifest-path .\src-tauri\Cargo.toml --locked
+
+      - name: Installer frontend dependencies
+        run: npm --prefix apps/cliply-installer ci
+
+      - name: Installer frontend build and types
+        run: npm --prefix apps/cliply-installer run build
 
   build:
     name: Build
@@ -95,6 +104,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Install dependencies
         run: npm ci
@@ -102,5 +113,23 @@ jobs:
       - name: Frontend build
         run: npm run build
 
+      - name: Frontend tests
+        run: npm test
+
       - name: Rust tests
-        run: cargo test --manifest-path .\src-tauri\Cargo.toml
+        run: cargo test --manifest-path .\src-tauri\Cargo.toml --locked
+
+      - name: Prepare installer compile fixtures
+        env:
+          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
+        run: node scripts/prepare-installer-test-payload.mjs
+
+      - name: Installer static analysis
+        env:
+          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
+        run: cargo clippy --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Installer Rust tests
+        env:
+          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
+        run: cargo test --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --locked

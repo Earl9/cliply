@@ -159,7 +159,7 @@ pub fn export_sync_package(
     password: String,
 ) -> Result<(), CliplyError> {
     let package = build_sync_package_bytes(app, &password)?;
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let output_path = normalize_package_path(Path::new(&path));
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
@@ -173,7 +173,7 @@ pub fn build_sync_package_bytes(
     app: &AppHandle,
     password: &str,
 ) -> Result<BuiltSyncPackage, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let exported_at = current_timestamp()?;
     let transaction = connection.transaction()?;
     let queue_checkpoint = sync_queue_service::load_sync_export_checkpoint(&transaction)?;
@@ -191,7 +191,7 @@ pub fn build_sync_package_bytes(
     let payload_json = serde_json::to_vec(&payload)
         .map_err(|error| CliplyError::Sync(format!("同步包序列化失败: {error}")))?;
     let (encryption, encrypted_payload) =
-        sync_crypto_service::encrypt_payload(&payload_json, &password)?;
+        sync_crypto_service::encrypt_payload(&payload_json, password)?;
 
     let envelope = SyncPackageEnvelope {
         version: SYNC_PACKAGE_VERSION,
@@ -233,7 +233,7 @@ pub fn import_sync_package_bytes(
     let payload_bytes = sync_crypto_service::decrypt_payload(
         &envelope.encryption,
         &envelope.encrypted_payload,
-        &password,
+        password,
     )?;
     let payload: SyncPackagePayload = serde_json::from_slice(&payload_bytes)
         .map_err(|_| CliplyError::Sync("密码错误或同步包已损坏".to_string()))?;
@@ -246,10 +246,10 @@ pub fn import_sync_payload(
     app: &AppHandle,
     payload: &SyncPackagePayload,
 ) -> Result<SyncImportResult, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let imported_at = current_timestamp()?;
     let transaction = connection.transaction()?;
-    let result = sync_merge_service::merge_sync_payload(&transaction, &payload)
+    let result = sync_merge_service::merge_sync_payload(&transaction, payload)
         .and_then(|result| {
             set_sync_state_value(&transaction, LAST_IMPORTED_AT_KEY, &imported_at)?;
             Ok(result)
@@ -262,7 +262,7 @@ pub fn import_sync_payload(
 }
 
 pub fn get_sync_package_status(app: &AppHandle) -> Result<SyncPackageStatus, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     Ok(SyncPackageStatus {
         last_exported_at: get_sync_state_value(&connection, LAST_EXPORTED_AT_KEY)?,
         last_imported_at: get_sync_state_value(&connection, LAST_IMPORTED_AT_KEY)?,

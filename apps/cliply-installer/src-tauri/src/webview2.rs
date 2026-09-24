@@ -28,7 +28,7 @@ mod windows_impl {
 
         let should_install = message_box(
             "Cliply 安装程序",
-            "Cliply 安装程序需要 Microsoft Edge WebView2 Runtime。\n\n选择“确定”将下载并安装该组件。组件安装完成后，Cliply 安装程序会继续运行。",
+            "Cliply 安装程序需要 Microsoft Edge WebView2 Runtime。\n\n确认后将下载并安装该组件。组件安装完成后，Cliply 安装程序会继续运行。",
             MB_OKCANCEL | MB_ICONINFORMATION,
         ) == IDOK;
 

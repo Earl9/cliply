@@ -187,7 +187,7 @@ Function DirectoryPageCreate
   Pop $0
   ${NSD_OnClick} $0 DirectoryPageBrowse
 
-  ${NSD_CreateLabel} 0u 178u 100% 14u "程序文件约需 13 MB。历史记录和日志存储在用户数据目录中。"
+  ${NSD_CreateLabel} 0u 178u 100% 14u "程序文件约需 18 MB。历史记录和日志存储在用户数据目录中。"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $FontSubtitle 1
   SetCtlColors $0 "${CLIPLY_TEXT_SECONDARY}" "${CLIPLY_WHITE}"

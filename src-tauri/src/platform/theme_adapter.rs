@@ -13,7 +13,7 @@ pub struct SystemThemeColorInfo {
 pub fn read_system_theme_colors() -> Result<SystemThemeColorInfo, CliplyError> {
     #[cfg(target_os = "windows")]
     {
-        return windows_theme_adapter::read_system_theme_colors();
+        windows_theme_adapter::read_system_theme_colors()
     }
 
     #[cfg(not(target_os = "windows"))]

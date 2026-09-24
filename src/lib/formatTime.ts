@@ -1,10 +1,7 @@
-const shortFormatter = new Intl.DateTimeFormat("en-US", {
-  hour12: false,
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-});
-
+// 全应用统一使用完整的绝对时间（列表、详情页眉、详情元数据都是同一份格式：
+// `2026/09/06 19:47:56`）。这里刻意不再提供相对时间（“5 小时前”）：同一份
+// 记录在列表与详情里显示的必须是同一个时刻字符串，也不能因为“刚刚/几分钟前”
+// 让列表随时间自行变化（那还要求整表每分钟重渲染）。
 const fullFormatter = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
   month: "2-digit",
@@ -15,34 +12,8 @@ const fullFormatter = new Intl.DateTimeFormat("zh-CN", {
   second: "2-digit",
 });
 
-export function formatCopiedTime(value: string) {
-  return shortFormatter.format(new Date(value));
-}
-
 export function formatFullCopiedTime(value: string) {
   return fullFormatter.format(new Date(value));
-}
-
-export function formatRelativeTime(value: string, now: Date | number = Date.now()) {
-  const copiedAtMs = Date.parse(value);
-  const nowMs = typeof now === "number" ? now : now.getTime();
-  const diffMs = nowMs - copiedAtMs;
-  const minutes = Math.max(0, Math.floor(diffMs / 60_000));
-
-  if (minutes < 1) {
-    return "刚刚";
-  }
-
-  if (minutes < 60) {
-    return `${minutes} 分钟前`;
-  }
-
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return `${hours} 小时前`;
-  }
-
-  return fullFormatter.format(new Date(copiedAtMs));
 }
 
 export function formatBytes(bytes: number) {

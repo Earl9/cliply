@@ -33,7 +33,10 @@ import {
 } from "lucide-react";
 import { ClipboardDetailPane } from "@/components/clipboard/ClipboardDetailPane";
 import { ClipboardList } from "@/components/clipboard/ClipboardList";
-import { ClipboardSearchBar } from "@/components/clipboard/ClipboardSearchBar";
+import {
+  ClipboardSearchBar,
+  type ClipboardSearchBarHandle,
+} from "@/components/clipboard/ClipboardSearchBar";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { ContextMenu, type ContextMenuSection, type ContextMenuState } from "@/components/common/ContextMenu";
 import { ImageViewer } from "@/components/common/ImageViewer";
@@ -115,7 +118,7 @@ function DialogLoadingFallback({ label }: { label: string }) {
 }
 
 export function AppWindow() {
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBarRef = useRef<ClipboardSearchBarHandle>(null);
   const {
     state,
     filteredItems,
@@ -165,8 +168,8 @@ export function AppWindow() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() === "k" && event.ctrlKey) {
         event.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        searchBarRef.current?.focus();
+        searchBarRef.current?.select();
         return;
       }
 
@@ -183,9 +186,9 @@ export function AppWindow() {
           return;
         }
 
-        if (state.query) {
+        if (searchBarRef.current?.hasText()) {
           event.preventDefault();
-          setQuery("");
+          searchBarRef.current?.clear();
         } else {
           event.preventDefault();
           void hideMainWindow();
@@ -198,7 +201,7 @@ export function AppWindow() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [contextMenu, handleGlobalKeyDown, imageViewerItem, setQuery, state.query]);
+  }, [contextMenu, handleGlobalKeyDown, imageViewerItem]);
 
   useEffect(() => {
     const blockDefaultContextMenu = (event: Event) => {
@@ -214,7 +217,7 @@ export function AppWindow() {
 
   useEffect(() => {
     if (settings.focusSearchOnOpen) {
-      searchInputRef.current?.focus();
+      searchBarRef.current?.focus();
     }
   }, [settings.focusSearchOnOpen]);
 
@@ -312,8 +315,8 @@ export function AppWindow() {
   );
 
   const focusSearch = useCallback(() => {
-    searchInputRef.current?.focus();
-    searchInputRef.current?.select();
+    searchBarRef.current?.focus();
+    searchBarRef.current?.select();
   }, []);
 
   const applyTypeFilter = useCallback(
@@ -431,7 +434,7 @@ export function AppWindow() {
             <header className="cliply-command-area shrink-0">
               <div className="cliply-command-row">
                 <ClipboardSearchBar
-                  ref={searchInputRef}
+                  ref={searchBarRef}
                   query={state.query}
                   onQueryChange={setQuery}
                 />
@@ -469,6 +472,7 @@ export function AppWindow() {
                 />
                 <ClipboardDetailPane
                   item={selectedItem}
+                  errorMessage={state.detailErrorMessage}
                   onAction={runClipboardAction}
                   onContextMenu={showContextMenu}
                   onOpenImage={openImageViewer}
@@ -502,7 +506,7 @@ export function AppWindow() {
           open={dialogs.clearHistory}
           title="清空剪贴板历史记录？"
           description="将删除全部未固定记录，并保留固定记录。此操作无法撤销。"
-          confirmLabel="清空历史记录"
+          confirmLabel="清空未固定记录"
           danger
           onConfirm={confirmClearHistory}
           onClose={closeDialogs}
@@ -549,7 +553,7 @@ function buildContextMenuSections(config: ContextMenuConfig): ContextMenuSection
           {
             id: "focus-search",
             label: "搜索剪贴板",
-            shortcut: "Ctrl K",
+            shortcut: "Ctrl + K",
             icon: Search,
             onSelect: config.onFocusSearch,
           },
@@ -569,7 +573,7 @@ function buildContextMenuSections(config: ContextMenuConfig): ContextMenuSection
         {
           id: "focus-search",
           label: "搜索剪贴板",
-          shortcut: "Ctrl K",
+          shortcut: "Ctrl + K",
           icon: Search,
           onSelect: config.onFocusSearch,
         },
@@ -687,15 +691,15 @@ function buildItemSections(config: ContextMenuConfig): ContextMenuSection[] {
         {
           id: "copy",
           label: "复制到剪贴板",
-          shortcut: "Ctrl C",
+          shortcut: "Ctrl + C",
           icon: Copy,
           disabled: !availability.copy,
           onSelect: () => config.onAction("copy"),
         },
         {
           id: "paste-plain",
-          label: "无格式粘贴",
-          shortcut: "Shift Enter",
+          label: item.type === "image" ? "粘贴图片路径" : "无格式粘贴",
+          shortcut: "Shift + Enter",
           icon: Type,
           disabled: !availability.pastePlain,
           onSelect: () => config.onAction("pastePlain"),
@@ -709,7 +713,7 @@ function buildItemSections(config: ContextMenuConfig): ContextMenuSection[] {
         {
           id: "toggle-pin",
           label: item.isPinned ? "取消固定" : "固定记录",
-          shortcut: "Ctrl P",
+          shortcut: "Ctrl + P",
           icon: Pin,
           checked: item.isPinned,
           onSelect: () => config.onAction("togglePin"),
@@ -735,7 +739,7 @@ function buildItemSections(config: ContextMenuConfig): ContextMenuSection[] {
         {
           id: "delete",
           label: "删除记录",
-          shortcut: "Del",
+          shortcut: "Delete",
           icon: Trash2,
           danger: true,
           onSelect: () => config.onAction("delete"),

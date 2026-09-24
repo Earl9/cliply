@@ -2,6 +2,10 @@ use crate::error::CliplyError;
 use crate::services::sync_service;
 use crate::{db, logger};
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 
 const INIT_MIGRATION: &str = include_str!("../db/migrations/001_init.sql");
@@ -15,7 +19,7 @@ const DATABASE_OPTIMIZE_STATE_KEY: &str = "database_last_optimized_at";
 const DATABASE_OPTIMIZE_INTERVAL_DAYS: i64 = 7;
 
 pub fn initialize(app: &AppHandle) -> Result<(), CliplyError> {
-    let connection = connect(app)?;
+    let connection = acquire(app)?;
     connection.execute_batch(INIT_MIGRATION)?;
     connection.execute_batch(FTS_MIGRATION)?;
     apply_sync_migration(&connection)?;
@@ -36,6 +40,8 @@ pub fn initialize(app: &AppHandle) -> Result<(), CliplyError> {
             format!("count={removed_legacy_items}"),
         );
     }
+    // D6：发布构建不写入示例记录，开发构建保留（便于本地看有数据的界面）。
+    #[cfg(debug_assertions)]
     seed_mock_data(&connection)?;
     migrate_default_theme(&connection)?;
     if optimize_database_if_due(&connection)? {
@@ -115,6 +121,16 @@ fn migrate_default_theme(connection: &Connection) -> Result<(), CliplyError> {
         Some("\"coral-pulse\""),
         "\"#FF6257\"",
     )?;
+    // The celadon palette makes the light jade theme the shared default again, so
+    // the backend no longer disagrees with the frontend's DEFAULT_THEME_NAME.
+    migrate_default_accent(
+        connection,
+        "theme_default_migrated_v5",
+        Some("\"coral-pulse\""),
+        "\"#FF6257\"",
+        Some("\"jade-mist\""),
+        "\"#3BA97C\"",
+    )?;
     Ok(())
 }
 
@@ -173,11 +189,118 @@ fn migrate_default_accent(
     Ok(())
 }
 
-pub fn connect(app: &AppHandle) -> Result<Connection, CliplyError> {
+/// B1：热路径共用的连接访问点。
+///
+/// 每次命令都 `Connection::open` + 重跑一遍 PRAGMA（WAL / cache_size 等）
+/// 是纯重复成本：SQLite 连接可以安全地在同一进程内复用，pragma 也是
+/// 逐连接的持久设置。这里用一个按数据库文件路径分桶的小连接池，
+/// 借出时从桶里取，归还时放回；桶空或已满时才真正 open / close。
+pub fn acquire(app: &AppHandle) -> Result<PooledConnection, CliplyError> {
     let path = db::database_path(app)?;
-    let connection = Connection::open(path)?;
+    acquire_at_path(&path)
+}
+
+/// 与 [`acquire`] 相同，但直接以路径为键——便于在隔离环境下测试连接复用。
+pub fn acquire_at_path(path: &Path) -> Result<PooledConnection, CliplyError> {
+    let path = path.to_path_buf();
+
+    if let Ok(mut pools) = connection_pool().lock() {
+        if let Some(pooled) = pools.get_mut(&path).and_then(Vec::pop) {
+            return Ok(PooledConnection {
+                connection: Some(pooled),
+                path,
+            });
+        }
+    }
+
+    let connection = Connection::open(&path)?;
     configure_connection(&connection)?;
-    Ok(connection)
+    #[cfg(test)]
+    record_physical_connection_open(&path);
+
+    Ok(PooledConnection {
+        connection: Some(connection),
+        path,
+    })
+}
+
+/// 借出的连接；离开作用域时归还到池中，而不是关闭。
+pub struct PooledConnection {
+    connection: Option<Connection>,
+    path: PathBuf,
+}
+
+impl PooledConnection {
+    fn connection(&self) -> &Connection {
+        self.connection
+            .as_ref()
+            .expect("pooled connection is taken only on drop")
+    }
+}
+
+impl Deref for PooledConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.connection()
+    }
+}
+
+impl DerefMut for PooledConnection {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.connection
+            .as_mut()
+            .expect("pooled connection is taken only on drop")
+    }
+}
+
+impl Drop for PooledConnection {
+    fn drop(&mut self) {
+        let Some(connection) = self.connection.take() else {
+            return;
+        };
+
+        let Ok(mut pools) = connection_pool().lock() else {
+            return;
+        };
+        let pool = pools.entry(self.path.clone()).or_default();
+        if pool.len() < MAX_POOLED_CONNECTIONS {
+            pool.push(connection);
+        }
+    }
+}
+
+fn connection_pool() -> &'static Mutex<HashMap<PathBuf, Vec<Connection>>> {
+    static POOL: OnceLock<Mutex<HashMap<PathBuf, Vec<Connection>>>> = OnceLock::new();
+    POOL.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 池的大小只需覆盖并发线程数（剪贴板监听、同步调度、IPC 命令），
+/// 超出上限的归还连接会被直接关闭，避免空闲句柄无限堆积。
+const MAX_POOLED_CONNECTIONS: usize = 8;
+
+/// 真正执行过 `Connection::open` 的次数，按数据库文件路径分别统计
+/// （测试用，验证复用而非重开；并行跑测试时各路径互不干扰）。
+#[cfg(test)]
+static PHYSICAL_CONNECTION_OPENS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+
+#[cfg(test)]
+fn record_physical_connection_open(path: &Path) {
+    let opens = PHYSICAL_CONNECTION_OPENS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut opens) = opens.lock() {
+        *opens.entry(path.to_path_buf()).or_insert(0) += 1;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn physical_connection_opens(path: &Path) -> usize {
+    let Some(opens) = PHYSICAL_CONNECTION_OPENS.get() else {
+        return 0;
+    };
+    let Ok(opens) = opens.lock() else {
+        return 0;
+    };
+    opens.get(path).copied().unwrap_or(0)
 }
 
 /// Shared connection setup: WAL keeps readers unblocked while the clipboard
@@ -192,6 +315,11 @@ fn configure_connection(connection: &Connection) -> Result<(), CliplyError> {
     Ok(())
 }
 
+/// D6：示例记录只在开发构建里写入。
+///
+/// 这段函数写入的是英文示例剪贴板内容（"Session guard" 之类），它既不是用户数据，
+/// 也不是首次运行的引导内容；发布构建必须把它连同下面的数据一起排除在二进制之外。
+#[cfg(debug_assertions)]
 fn seed_mock_data(connection: &Connection) -> Result<(), CliplyError> {
     let count: i64 =
         connection.query_row("SELECT COUNT(*) FROM clipboard_items", [], |row| row.get(0))?;
@@ -266,6 +394,7 @@ fn seed_mock_data(connection: &Connection) -> Result<(), CliplyError> {
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 fn insert_seed_item(connection: &Connection, item: &SeedItem) -> Result<(), CliplyError> {
     let now = item.copied_at;
     let device_id = sync_service::current_device_id(connection)?;
@@ -452,6 +581,7 @@ fn add_column_if_missing(
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 struct SeedItem<'a> {
     id: &'a str,
     item_type: &'a str,
@@ -471,10 +601,94 @@ struct SeedItem<'a> {
 mod tests {
     use super::{
         apply_sync_blobs_migration, apply_sync_migration, apply_sync_queue_cleanup_migration,
-        hide_legacy_privacy_placeholder_items, optimize_database_if_due, sync_service,
+        hide_legacy_privacy_placeholder_items, migrate_default_theme, optimize_database_if_due,
+        sync_service,
     };
     use rusqlite::{params, Connection};
 
+    fn theme_migration_settings() -> Connection {
+        let connection = Connection::open_in_memory().expect("in-memory sqlite should open");
+        connection
+            .execute_batch(
+                "CREATE TABLE settings (
+                   key TEXT PRIMARY KEY,
+                   value TEXT NOT NULL,
+                   updated_at TEXT
+                 );",
+            )
+            .expect("settings table should be created");
+        connection
+    }
+
+    fn store_setting(connection: &Connection, key: &str, value: &str) {
+        connection
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )
+            .expect("setting should be inserted");
+    }
+
+    fn read_setting(connection: &Connection, key: &str) -> String {
+        connection
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .expect("setting should be readable")
+    }
+
+    #[test]
+    fn untouched_coral_default_is_migrated_to_the_shared_jade_default() {
+        let connection = theme_migration_settings();
+        store_setting(&connection, "theme_name", "\"coral-pulse\"");
+        store_setting(&connection, "accent_color", "\"#FF6257\"");
+
+        migrate_default_theme(&connection).expect("theme migration should run");
+
+        assert_eq!(read_setting(&connection, "theme_name"), "\"jade-mist\"");
+        assert_eq!(read_setting(&connection, "accent_color"), "\"#3BA97C\"");
+    }
+
+    #[test]
+    fn a_custom_accent_is_never_overwritten_by_the_theme_migration() {
+        let connection = theme_migration_settings();
+        store_setting(&connection, "theme_name", "\"coral-pulse\"");
+        store_setting(&connection, "accent_color", "\"#123456\"");
+
+        migrate_default_theme(&connection).expect("theme migration should run");
+
+        assert_eq!(read_setting(&connection, "theme_name"), "\"coral-pulse\"");
+        assert_eq!(read_setting(&connection, "accent_color"), "\"#123456\"");
+    }
+
+    #[test]
+    fn the_migration_marker_keeps_a_later_deliberate_choice() {
+        let connection = theme_migration_settings();
+        store_setting(&connection, "theme_name", "\"coral-pulse\"");
+        store_setting(&connection, "accent_color", "\"#FF6257\"");
+        migrate_default_theme(&connection).expect("theme migration should run");
+
+        // 用户在迁移之后主动选回珊瑚红：marker 已存在，不应再次被改写。
+        connection
+            .execute(
+                "UPDATE settings SET value = '\"coral-pulse\"' WHERE key = 'theme_name'",
+                [],
+            )
+            .expect("theme should update");
+        connection
+            .execute(
+                "UPDATE settings SET value = '\"#F08573\"' WHERE key = 'accent_color'",
+                [],
+            )
+            .expect("accent should update");
+
+        migrate_default_theme(&connection).expect("theme migration should run again");
+
+        assert_eq!(read_setting(&connection, "theme_name"), "\"coral-pulse\"");
+        assert_eq!(read_setting(&connection, "accent_color"), "\"#F08573\"");
+    }
     #[test]
     fn sync_migration_adds_columns_and_device_identity() {
         let connection = Connection::open_in_memory().expect("in-memory sqlite should open");
@@ -705,5 +919,87 @@ mod tests {
                 |row| row.get(0),
             )
             .expect("fts count should load")
+    }
+
+    fn temp_database_path(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("cliply-pool-test-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir.join("cliply.db")
+    }
+
+    #[test]
+    fn acquire_reuses_one_physical_connection_across_calls() {
+        let path = temp_database_path("reuse");
+        let _ = std::fs::remove_file(&path);
+
+        for _ in 0..5 {
+            let connection = super::acquire_at_path(&path).expect("acquire");
+            connection
+                .execute_batch("CREATE TABLE IF NOT EXISTS probe (id INTEGER)")
+                .expect("probe");
+        }
+
+        assert_eq!(
+            super::physical_connection_opens(&path),
+            1,
+            "顺序借出 5 次只应真正 open 一次，其余从池中复用"
+        );
+    }
+
+    #[test]
+    fn pooled_connection_keeps_pragmas_without_rerunning_them() {
+        let path = temp_database_path("pragmas");
+        let _ = std::fs::remove_file(&path);
+
+        let first = super::acquire_at_path(&path).expect("first acquire");
+        let journal_mode: String = first
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("journal mode");
+        let cache_size: i64 = first
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .expect("cache size");
+        drop(first);
+
+        let second = super::acquire_at_path(&path).expect("second acquire");
+        let journal_mode_reused: String = second
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("journal mode");
+        let cache_size_reused: i64 = second
+            .query_row("PRAGMA cache_size", [], |row| row.get(0))
+            .expect("cache size");
+
+        assert_eq!(journal_mode.to_lowercase(), "wal");
+        assert_eq!(cache_size, -8000);
+        assert_eq!(journal_mode_reused.to_lowercase(), "wal");
+        assert_eq!(cache_size_reused, -8000);
+    }
+
+    #[test]
+    fn concurrent_borrows_get_separate_connections_and_return_to_the_pool() {
+        let path = temp_database_path("concurrent");
+        let _ = std::fs::remove_file(&path);
+
+        let first = super::acquire_at_path(&path).expect("first");
+        let second = super::acquire_at_path(&path).expect("second");
+        assert_eq!(
+            super::physical_connection_opens(&path),
+            2,
+            "同时持有的两个借用必须是两个物理连接"
+        );
+
+        drop(first);
+        drop(second);
+
+        let after_returns = super::physical_connection_opens(&path);
+        let third = super::acquire_at_path(&path).expect("third");
+        let fourth = super::acquire_at_path(&path).expect("fourth");
+        assert_eq!(
+            super::physical_connection_opens(&path),
+            after_returns,
+            "归还后的借用不应再 open 新连接"
+        );
+        drop(third);
+        drop(fourth);
     }
 }

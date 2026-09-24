@@ -105,6 +105,10 @@ function App() {
     void invoke<InstallerMode>("detect_mode")
       .then((nextMode) => {
         setMode(nextMode);
+
+        if (nextMode.isUninstall) {
+          void getCurrentWindow().setTitle("Cliply 卸载程序");
+        }
         if (nextMode.installDir) {
           modeInstallDirRef.current = nextMode.installDir;
           setInstallDir(nextMode.installDir);
@@ -219,6 +223,22 @@ function App() {
     await getCurrentWindow().close();
   }
 
+  async function openInstallLogDirectory() {
+    try {
+      await invoke("open_installer_log_directory");
+    } catch (reason) {
+      setError(normalizeError(reason));
+    }
+  }
+
+  async function openReleasePage() {
+    try {
+      await invoke("open_release_page");
+    } catch (reason) {
+      setError(normalizeError(reason));
+    }
+  }
+
   return (
     <div className="installer-root">
       <div className="titlebar" data-tauri-drag-region>
@@ -283,6 +303,8 @@ function App() {
             error={error}
             onRetry={() => void install()}
             onClose={() => void getCurrentWindow().close()}
+            onOpenLogs={() => void openInstallLogDirectory()}
+            onOpenReleasePage={() => void openReleasePage()}
           />
         )}
 
@@ -290,7 +312,7 @@ function App() {
           <CompleteScreen
             isUninstall={isUninstall}
             isUpdate={isUpdate}
-            launchAfterInstall={launchAfterInstall}
+            launchAfterInstall={mode.isUpdate ? mode.launchAfterInstall : launchAfterInstall}
             userDataRemoved={uninstallOutcome?.userDataRemoved ?? false}
             installDir={installOutcome?.installDir ?? installDir}
             targetVersion={mode.targetVersion}
@@ -349,7 +371,7 @@ function SetupScreen({
           </div>
           <p>
             {isUpdate
-              ? "更新程序文件，历史记录和应用设置保持不变。"
+              ? "更新程序文件，剪贴板历史记录和应用设置保持不变。"
               : "将在此计算机上安装 Cliply。剪贴板历史记录和应用设置默认存储在本机。"}
           </p>
         </div>
@@ -426,7 +448,7 @@ function SetupScreen({
               <strong>{isUpdate ? "更新现有版本" : "首次安装"}</strong>
             </div>
             <div>
-              <span>历史记录与设置</span>
+              <span>剪贴板历史记录与设置</span>
               <strong>{isUpdate ? "保持不变" : "存储于本机"}</strong>
             </div>
             <div>
@@ -568,6 +590,8 @@ type WorkingScreenProps = {
   progress: InstallProgress;
   error: string | null;
   onRetry: () => void;
+  onOpenLogs: () => void;
+  onOpenReleasePage: () => void;
   onClose: () => void;
 };
 
@@ -580,6 +604,8 @@ function WorkingScreen({
   progress,
   error,
   onRetry,
+  onOpenLogs,
+  onOpenReleasePage,
   onClose,
 }: WorkingScreenProps) {
   const title = error
@@ -638,7 +664,23 @@ function WorkingScreen({
                 className="secondary-button"
                 onClick={onClose}
               >
-                退出安装程序
+                退出{isUninstall ? "卸载" : "安装"}程序
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onOpenLogs}
+              >
+                <FolderOpen size={14} />
+                查看日志
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onOpenReleasePage}
+              >
+                <ArrowRight size={14} />
+                打开发布页
               </button>
               <button
                 type="button"
@@ -694,7 +736,7 @@ function WorkingScreen({
                 ? "正在更新程序文件"
                 : "正在写入程序文件"}
         </div>
-        {!error && <div className="process-lock">请勿关闭安装程序</div>}
+        {!error && <div className="process-lock">请勿关闭{isUninstall ? "卸载" : "安装"}程序</div>}
       </div>
     </section>
   );
@@ -738,7 +780,7 @@ function CompleteScreen({
                   ? "程序文件、剪贴板历史记录和应用设置已删除。"
                   : "程序文件已移除，剪贴板历史记录和应用设置已保留。"
               : isUpdate
-                ? "程序文件已更新，剪贴板历史记录和应用设置已保留。"
+                ? "程序文件已更新，剪贴板历史记录和应用设置已保留。Cliply 将自动启动。"
                 : "Cliply 已安装。使用 Ctrl + Shift + V 可打开剪贴板历史记录。"}
             </p>
           </div>
@@ -750,7 +792,7 @@ function CompleteScreen({
             <strong>{isUninstall ? "程序已移除" : isUpdate ? "更新完成" : "安装完成"}</strong>
           </div>
           <div>
-            <span>{isUninstall ? "历史记录与设置" : "当前版本"}</span>
+            <span>{isUninstall ? "剪贴板历史记录与设置" : "当前版本"}</span>
             <strong>
               {isUninstall
                 ? userDataRemoved ? "已删除" : "已保留"

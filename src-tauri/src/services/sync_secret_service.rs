@@ -26,7 +26,7 @@ pub fn save_sync_password(
         return Err(CliplyError::Sync("同步密码不能为空".to_string()));
     }
 
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let protected = platform::secure_storage::protect_bytes(password.as_bytes())?;
     let encoded = format!("{SECRET_PREFIX}{}", BASE64.encode(protected));
     let now = current_timestamp()?;
@@ -39,7 +39,7 @@ pub fn save_sync_password(
 }
 
 pub fn clear_sync_password(app: &AppHandle) -> Result<SyncPasswordStatus, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     connection.execute(
         "DELETE FROM sync_state WHERE key IN (?1, ?2)",
         params![SYNC_PASSWORD_KEY, SYNC_PASSWORD_UPDATED_AT_KEY],
@@ -51,7 +51,7 @@ pub fn clear_sync_password(app: &AppHandle) -> Result<SyncPasswordStatus, Cliply
 }
 
 pub fn get_sync_password_status(app: &AppHandle) -> Result<SyncPasswordStatus, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let saved = get_sync_state_value(&connection, SYNC_PASSWORD_KEY)?.is_some();
     Ok(SyncPasswordStatus {
         saved,
@@ -60,7 +60,7 @@ pub fn get_sync_password_status(app: &AppHandle) -> Result<SyncPasswordStatus, C
 }
 
 pub fn load_sync_password(app: &AppHandle) -> Result<Option<String>, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let Some(raw) = get_sync_state_value(&connection, SYNC_PASSWORD_KEY)? else {
         return Ok(None);
     };

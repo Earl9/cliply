@@ -7,7 +7,7 @@ mod platform;
 mod services;
 mod shortcuts;
 mod tray;
-
+use std::sync::OnceLock;
 use std::time::Instant;
 use tauri::{Emitter, Manager};
 
@@ -30,59 +30,70 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            commands::list_clipboard_items,
-            commands::get_clipboard_item_detail,
-            commands::toggle_pin_clipboard_item,
-            commands::delete_clipboard_item,
-            commands::clear_clipboard_history,
-            commands::export_sync_package,
-            commands::import_sync_package,
-            commands::get_sync_package_status,
-            commands::get_remote_sync_status,
-            commands::set_remote_sync_provider,
-            commands::update_auto_sync_config,
-            commands::clear_auto_sync_password,
-            commands::abandon_sync_queue,
-            commands::sync_with_remote_now,
-            commands::export_to_remote_sync_folder,
-            commands::import_from_remote_sync_folder,
-            commands::copy_clipboard_item,
-            commands::paste_clipboard_item,
-            commands::paste_plain_text,
-            commands::initialize_storage,
-            commands::get_debug_info,
-            commands::open_log_directory,
-            commands::get_system_theme_colors,
-            commands::get_cliply_settings,
-            commands::update_cliply_settings,
-            commands::get_current_install_dir,
-            commands::fetch_cliply_update_manifest,
-            commands::download_modern_update_installer,
-            commands::launch_modern_update_installer,
-            commands::open_cliply_release_page,
-            commands::open_cliply_github_page,
-            commands::log_update_install_failed,
-            commands::check_global_shortcut,
-            commands::set_monitoring_paused,
-            commands::show_main_window,
-            commands::hide_main_window,
-            commands::minimize_main_window,
-            commands::toggle_main_window_pin
+            commands::clipboard::list_clipboard_items,
+            commands::clipboard::get_clipboard_item_detail,
+            commands::clipboard::toggle_pin_clipboard_item,
+            commands::clipboard::delete_clipboard_item,
+            commands::clipboard::clear_clipboard_history,
+            commands::sync::export_sync_package,
+            commands::sync::import_sync_package,
+            commands::sync::get_sync_package_status,
+            commands::sync::get_remote_sync_status,
+            commands::sync::set_remote_sync_provider,
+            commands::sync::update_auto_sync_config,
+            commands::sync::clear_auto_sync_password,
+            commands::sync::abandon_sync_queue,
+            commands::sync::sync_with_remote_now,
+            commands::sync::export_to_remote_sync_folder,
+            commands::sync::import_from_remote_sync_folder,
+            commands::clipboard::copy_clipboard_item,
+            commands::clipboard::paste_clipboard_item,
+            commands::clipboard::paste_plain_text,
+            commands::clipboard::initialize_storage,
+            commands::diagnostics::get_debug_info,
+            commands::diagnostics::open_log_directory,
+            commands::settings::get_system_theme_colors,
+            commands::settings::get_cliply_settings,
+            commands::settings::update_cliply_settings,
+            commands::update::get_current_install_dir,
+            commands::update::fetch_cliply_update_manifest,
+            commands::update::download_modern_update_installer,
+            commands::update::launch_modern_update_installer,
+            commands::update::open_cliply_release_page,
+            commands::update::open_cliply_github_page,
+            commands::update::log_update_install_failed,
+            commands::settings::check_global_shortcut,
+            commands::settings::set_monitoring_paused,
+            commands::window::show_main_window,
+            commands::window::hide_main_window,
+            commands::window::minimize_main_window,
+            commands::window::toggle_main_window_pin
         ])
         .setup(|app| {
             logger::info(app.handle(), "app_start", "Cliply setup started");
             db::initialize_storage(app.handle())?;
             logger::info(app.handle(), "storage_initialized", "SQLite storage ready");
             services::settings_service::reconcile_startup_setting(app.handle());
-            let cleanup = services::clipboard_service::enforce_history_retention(app.handle())?;
-            if cleanup.deleted_items > 0 {
-                let _ = app.handle().emit("clipboard-items-changed", ());
-                logger::info(
-                    app.handle(),
-                    "history_retention",
-                    format!("deleted_items={}", cleanup.deleted_items),
-                );
-            }
+            // D5：启动期清理（历史保留策略）不再占用 setup —— 它只是「把过期记录
+            // 标记删除」，没有任何后续启动步骤依赖它的结果。放到后台阻塞线程里，
+            // 窗口出现的时间不再被这段 SQLite 写事务拖住。
+            let retention_handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                match services::clipboard_service::enforce_history_retention(&retention_handle) {
+                    Ok(cleanup) if cleanup.deleted_items > 0 => {
+                        let _ = retention_handle.emit("clipboard-items-changed", ());
+                        logger::info(
+                            &retention_handle,
+                            "history_retention",
+                            format!("deleted_items={}", cleanup.deleted_items),
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        logger::error(&retention_handle, "history_retention_failed", error)
+                    }
+                }
+            });
             tray::create_tray(app.handle())?;
             shortcuts::register_default_shortcuts(app.handle())?;
             platform::start_clipboard_listener(app.handle().clone())?;
@@ -97,6 +108,20 @@ pub fn run() {
                 "scheduler ready",
             );
             services::blob_cleanup_service::start_blob_cleanup_task(app.handle().clone());
+            // D5：临时目录里的旧图片副本同样放到后台清理，不阻塞窗口。
+            let image_cleanup_handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let removed = services::blob_service::cleanup_clipboard_image_copies(
+                    std::time::Duration::from_secs(24 * 60 * 60),
+                );
+                if removed > 0 {
+                    logger::info(
+                        &image_cleanup_handle,
+                        "clipboard_image_copies_cleaned",
+                        format!("removed={removed}"),
+                    );
+                }
+            });
             if let Some(window) = app.get_webview_window("main") {
                 set_main_window_icon(app.handle(), &window);
 
@@ -187,10 +212,9 @@ pub fn toggle_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 fn main_window_handle(app: &tauri::AppHandle) -> Option<isize> {
     #[cfg(target_os = "windows")]
     {
-        return app
-            .get_webview_window("main")
+        app.get_webview_window("main")
             .and_then(|window| window.hwnd().ok())
-            .map(|hwnd| hwnd.0 as isize);
+            .map(|hwnd| hwnd.0 as isize)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -210,22 +234,32 @@ fn set_main_window_icon(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
         return;
     };
 
-    if let Err(error) = window.set_icon(icon) {
+    if let Err(error) = window.set_icon(icon.clone()) {
         logger::error(app, "window_icon_set_failed", error);
     }
 }
 
-fn load_window_icon() -> Option<tauri::image::Image<'static>> {
-    let icon = image::load_from_memory(include_bytes!("../icons/128x128@2x.png"))
-        .ok()?
-        .into_rgba8();
-    let (width, height) = icon.dimensions();
+/// D4：窗口图标只解码一次。
+///
+/// `show_main_window` / `toggle_main_window` 每次显示窗口都会走到这里，原先
+/// 每次都把 128x128@2x 的 PNG 全量解码成 RGBA。现在缓存在 `OnceLock` 中，
+/// 后续调用只克隆一次句柄。
+fn load_window_icon() -> Option<&'static tauri::image::Image<'static>> {
+    static ICON: OnceLock<Option<tauri::image::Image<'static>>> = OnceLock::new();
 
-    Some(tauri::image::Image::new_owned(
-        icon.into_raw(),
-        width,
-        height,
-    ))
+    ICON.get_or_init(|| {
+        let icon = image::load_from_memory(include_bytes!("../icons/128x128@2x.png"))
+            .ok()?
+            .into_rgba8();
+        let (width, height) = icon.dimensions();
+
+        Some(tauri::image::Image::new_owned(
+            icon.into_raw(),
+            width,
+            height,
+        ))
+    })
+    .as_ref()
 }
 
 pub fn toggle_main_window_pin(app: &tauri::AppHandle, pinned: bool) -> tauri::Result<()> {

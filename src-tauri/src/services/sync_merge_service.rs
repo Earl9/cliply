@@ -60,11 +60,6 @@ fn merge_item(
             } else {
                 result.updated_count += 1;
             }
-        } else if local.revision == remote_item.revision
-            && local.updated_at == remote_item.updated_at
-            && local.deleted_at == remote_item.deleted_at
-        {
-            result.skipped_count += 1;
         } else {
             result.skipped_count += 1;
         }

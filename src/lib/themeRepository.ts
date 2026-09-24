@@ -20,6 +20,6 @@ function readMockSystemThemeColors(): SystemThemeColorInfo {
     systemAccent: window.localStorage.getItem("cliply.autoTheme.mockSystemAccentColor"),
     source: "browser-mock",
     status: "fallback",
-    message: "浏览器预览模式使用 localStorage mock 颜色。",
+    message: "浏览器预览模式下使用模拟的系统强调色。",
   };
 }

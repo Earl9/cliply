@@ -183,17 +183,13 @@ fn is_transient_clipboard_error(error: &CliplyError) -> bool {
 fn run_message_window(message_tx: Sender<ListenerMessage>) {
     let hwnd = unsafe { create_message_window() };
     if hwnd.is_null() {
-        let _ = message_tx.send(ListenerMessage::Failed(
-            "failed to create clipboard listener window".into(),
-        ));
+        let _ = message_tx.send(ListenerMessage::Failed("无法创建剪贴板监听窗口".into()));
         return;
     }
 
     let registered = unsafe { AddClipboardFormatListener(hwnd) } != 0;
     if !registered {
-        let _ = message_tx.send(ListenerMessage::Failed(
-            "failed to register clipboard listener".into(),
-        ));
+        let _ = message_tx.send(ListenerMessage::Failed("无法注册剪贴板监听".into()));
         return;
     }
 

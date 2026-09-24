@@ -7,7 +7,7 @@ import { ClipboardPreview } from "@/components/clipboard/ClipboardPreview";
 import { EmptyState } from "@/components/clipboard/EmptyState";
 import { OverlayScrollArea } from "@/components/common/OverlayScrollArea";
 import type { ClipboardActionKind, ClipboardItem } from "@/lib/clipboardTypes";
-import { formatRelativeTime } from "@/lib/formatTime";
+import { formatFullCopiedTime } from "@/lib/formatTime";
 
 const iconByType = {
   code: Code2,
@@ -25,6 +25,8 @@ const typeLabels = {
 
 type ClipboardDetailPaneProps = {
   item: ClipboardItem | null;
+  /** C2：详情读取失败时只在详情面板内提示，不再整块替换历史列表。 */
+  errorMessage?: string | null;
   onAction: (action: ClipboardActionKind) => void;
   onContextMenu: (event: MouseEvent<HTMLElement>, item: ClipboardItem | null) => void;
   onOpenImage: (item: ClipboardItem) => void;
@@ -32,6 +34,7 @@ type ClipboardDetailPaneProps = {
 
 function ClipboardDetailPaneComponent({
   item,
+  errorMessage,
   onAction,
   onContextMenu,
   onOpenImage,
@@ -54,7 +57,7 @@ function ClipboardDetailPaneComponent({
             </h2>
             {item ? (
               <p className="cliply-caption mt-0.5 truncate text-[10.5px] text-[color:var(--cliply-faint)]">
-                {typeLabels[item.type]} · {item.sourceApp} · {formatRelativeTime(item.copiedAt)}
+                {typeLabels[item.type]} · {item.sourceApp} · {formatFullCopiedTime(item.copiedAt)}
               </p>
             ) : null}
           </div>
@@ -100,7 +103,11 @@ function ClipboardDetailPaneComponent({
         </>
       ) : (
         <div className="min-h-0">
-          <EmptyState title="未选择记录" description="请从记录列表中选择一项。" />
+          {errorMessage ? (
+            <EmptyState title="无法读取记录详情" description={errorMessage} />
+          ) : (
+            <EmptyState title="未选择记录" description="请从记录列表中选择一项。" />
+          )}
         </div>
       )}
     </section>

@@ -25,13 +25,11 @@ pub fn set_launch_at_startup(enabled: bool, start_minimized: bool) -> Result<(),
         key
     };
 
-    let result = if enabled {
+    if enabled {
         set_startup_value(key.raw, start_minimized)
     } else {
         delete_startup_value(key.raw)
-    };
-
-    result
+    }
 }
 
 pub fn read_launch_at_startup() -> Result<Option<bool>, CliplyError> {
@@ -67,7 +65,7 @@ fn open_or_create_startup_key() -> Result<StartupKey, CliplyError> {
 
     if result != ERROR_SUCCESS {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to create startup registry key: {result}"
+            "无法设置开机自启，请检查系统权限。（错误代码：{result}）"
         )));
     }
 
@@ -91,7 +89,7 @@ fn open_startup_key(access: u32) -> Result<Option<StartupKey>, CliplyError> {
     }
     if result != ERROR_SUCCESS {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to open startup registry key: {result}"
+            "无法设置开机自启，请检查系统权限。（错误代码：{result}）"
         )));
     }
 
@@ -116,7 +114,7 @@ fn set_startup_value(key: HKEY, start_minimized: bool) -> Result<(), CliplyError
 
     if result != ERROR_SUCCESS {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to set startup registry value: {result}"
+            "无法设置开机自启，请检查系统权限。（错误代码：{result}）"
         )));
     }
 
@@ -143,14 +141,14 @@ fn read_startup_value(key: HKEY) -> Result<Option<String>, CliplyError> {
     }
     if size_result != ERROR_SUCCESS {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to read startup registry value size: {size_result}"
+            "无法读取开机自启设置。（错误代码：{size_result}）"
         )));
     }
     if value_type != REG_SZ || byte_len < 2 {
         return Ok(None);
     }
 
-    let mut buffer = vec![0u16; (byte_len as usize + 1) / 2];
+    let mut buffer = vec![0u16; (byte_len as usize).div_ceil(2)];
     let query_result = unsafe {
         RegQueryValueExW(
             key,
@@ -164,7 +162,7 @@ fn read_startup_value(key: HKEY) -> Result<Option<String>, CliplyError> {
 
     if query_result != ERROR_SUCCESS {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to read startup registry value: {query_result}"
+            "无法读取开机自启设置。（错误代码：{query_result}）"
         )));
     }
 
@@ -194,7 +192,7 @@ fn delete_startup_value(key: HKEY) -> Result<(), CliplyError> {
 
     if result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND {
         return Err(CliplyError::PlatformUnavailable(format!(
-            "failed to delete startup registry value: {result}"
+            "无法关闭开机自启，请检查系统权限。（错误代码：{result}）"
         )));
     }
 

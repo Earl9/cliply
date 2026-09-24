@@ -8,8 +8,6 @@
     "dialog:allow-open",
     "dialog:allow-save",
     "core:window:allow-start-dragging",
-    "core:window:allow-toggle-maximize",
-    "process:default",
-    "updater:default"
+    "core:window:allow-toggle-maximize"
   ]
 }

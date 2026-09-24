@@ -25,3 +25,6 @@ LangString webview2Downloading ${LANG_ENGLISH} "Downloading WebView2 installer..
 LangString webview2InstallError ${LANG_ENGLISH} "WebView2 Runtime installation failed with error code $1"
 LangString webview2InstallSuccess ${LANG_ENGLISH} "WebView2 Runtime installed"
 LangString deleteAppData ${LANG_ENGLISH} "Also delete clipboard history and application settings"
+LangString cliplyPreparingInstallDir ${LANG_ENGLISH} "Preparing the Cliply installation folder..."
+LangString cliplyAppStillRunning ${LANG_ENGLISH} "Cliply is still running, so the installation cannot continue.$\n$\nExit Cliply from the system tray, or end ${MAINBINARYNAME}.exe in Task Manager, and then try again."
+LangString cliplyInstallDirNotWritable ${LANG_ENGLISH} "Cannot write to the installation folder: $INSTDIR$\n$\nRun the installer as an administrator, or choose another folder that you can write to."

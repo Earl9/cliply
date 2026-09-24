@@ -1,43 +1,25 @@
 use crate::error::CliplyError;
 use crate::logger;
-use crate::models::clipboard_item::{
-    ClipboardFormatDto, ClipboardItemDetailDto, ClipboardItemDto, ClipboardItemType,
-};
+use crate::models::clipboard_item::{ClipboardItemDetailDto, ClipboardItemDto, ClipboardItemType};
 use crate::models::settings::CliplySettings;
 use crate::platform::{self, ClipboardSnapshot};
-use crate::services::{
-    blob_service, database_service, hash_service, settings_service, sync_blob_service, sync_service,
+use crate::services::clipboard_query_service::{
+    find_existing_item_id, image_dimensions_from_preview, load_formats, load_full_text,
+    load_image_path, load_item, load_items, search_items,
 };
-use rusqlite::{params, Connection, Row};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
+pub use crate::services::clipboard_retention_service::RetentionCleanupResult;
+use crate::services::clipboard_retention_service::{
+    enforce_history_retention_for_connection, maybe_enforce_history_retention,
+};
+use crate::services::clipboard_write_service::{ClipboardContent, NewClipboardRecord};
+use crate::services::{
+    blob_service, clipboard_write_service, database_service, hash_service, settings_service,
+    sync_blob_service, sync_service,
+};
+use rusqlite::params;
 use tauri::AppHandle;
-use time::{Duration, OffsetDateTime};
+use time::OffsetDateTime;
 use uuid::Uuid;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RetentionCleanupResult {
-    pub deleted_items: usize,
-}
-
-// Retention scans the whole table; running it on every single copy is wasted
-// work, so ingest paths only re-run it after this interval. Explicit callers
-// (startup, settings change) bypass the throttle.
-const RETENTION_MIN_INTERVAL_SECS: i64 = 300;
-static LAST_RETENTION_AT: AtomicI64 = AtomicI64::new(0);
-
-fn maybe_enforce_history_retention(
-    connection: &mut Connection,
-    settings: &CliplySettings,
-) -> Result<RetentionCleanupResult, CliplyError> {
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    let last = LAST_RETENTION_AT.load(Ordering::Relaxed);
-    if now.saturating_sub(last) < RETENTION_MIN_INTERVAL_SECS {
-        return Ok(RetentionCleanupResult::default());
-    }
-
-    enforce_history_retention_for_connection(connection, settings)
-}
 
 pub fn list_clipboard_items(
     app: &AppHandle,
@@ -47,7 +29,7 @@ pub fn list_clipboard_items(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<ClipboardItemDto>, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let normalized_query =
         crate::services::search_service::normalize_query(&query.unwrap_or_default());
     let item_type = item_type.unwrap_or_default().to_lowercase();
@@ -73,7 +55,7 @@ pub fn get_clipboard_item_detail(
     app: &AppHandle,
     id: String,
 ) -> Result<ClipboardItemDetailDto, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let item = load_item(&connection, &id)?;
     let formats = load_formats(&connection, &id)?;
     let full_text = load_full_text(&connection, &id)?;
@@ -96,27 +78,9 @@ pub fn toggle_pin_clipboard_item(
     app: &AppHandle,
     id: String,
 ) -> Result<ClipboardItemDto, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let now = current_timestamp()?;
-    let changed_rows = connection.execute(
-        "UPDATE clipboard_items
-         SET is_pinned = CASE WHEN is_pinned = 1 THEN 0 ELSE 1 END,
-             revision = COALESCE(revision, 1) + 1,
-             updated_at = ?2,
-             sync_status = 'pending'
-         WHERE id = ?1
-           AND is_deleted = 0
-           AND deleted_at IS NULL",
-        params![id, now],
-    )?;
-
-    if changed_rows == 0 {
-        return Err(CliplyError::PlatformUnavailable(
-            "剪贴板记录不存在或已被删除".to_string(),
-        ));
-    }
-
-    sync_service::mark_item_updated(&connection, &id, &now)?;
+    clipboard_write_service::toggle_pin(&mut connection, &id, &now)?;
     let item = load_item(&connection, &id)?;
     logger::info(
         app,
@@ -127,7 +91,7 @@ pub fn toggle_pin_clipboard_item(
 }
 
 pub fn delete_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let transaction = connection.transaction()?;
     let now = current_timestamp()?;
 
@@ -163,7 +127,7 @@ pub fn delete_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyEr
 }
 
 pub fn clear_clipboard_history(app: &AppHandle, include_pinned: bool) -> Result<(), CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let transaction = connection.transaction()?;
     let include_pinned_flag = if include_pinned { 1 } else { 0 };
     let now = current_timestamp()?;
@@ -230,7 +194,7 @@ pub fn enforce_history_retention_with_settings(
     app: &AppHandle,
     settings: &CliplySettings,
 ) -> Result<RetentionCleanupResult, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     enforce_history_retention_for_connection(&mut connection, settings)
 }
 
@@ -268,7 +232,7 @@ pub fn ingest_clipboard_snapshot(
         _ => return Ok(None),
     };
 
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let normalized_text = hash_service::normalize_text_for_hash(text);
     let hash = hash_service::stable_text_hash(text);
     let item_type = item_type_as_str(&snapshot.primary_type);
@@ -302,67 +266,25 @@ pub fn ingest_clipboard_snapshot(
     let id = Uuid::new_v4().to_string();
     let sync_id = Uuid::new_v4().to_string();
     let (title, preview_text) = (title_from_text(text), preview_from_text(text));
-    let source_window = snapshot.source_window;
-    let size_bytes = text.len() as i64;
-    let sensitive_score = 0_i64;
-
-    connection.execute(
-        "INSERT INTO clipboard_items (
-            id, type, title, preview_text, normalized_text, source_app, source_window,
-            hash, size_bytes, is_pinned, sensitive_score, copied_at, created_at, updated_at, used_count,
-            sync_id, device_id, revision, deleted_at, sync_status, last_synced_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11, ?11, ?11, 0,
-                  ?12, ?13, 1, NULL, 'pending', NULL)",
-        params![
-            id,
+    clipboard_write_service::insert_record(
+        &mut connection,
+        &NewClipboardRecord {
+            id: &id,
             item_type,
-            title,
-            preview_text,
-            normalized_text,
-            source_app,
-            source_window,
-            hash,
-            size_bytes,
-            sensitive_score,
-            now,
-            sync_id,
-            device_id
-        ],
+            title: &title,
+            preview_text: &preview_text,
+            normalized_text: &normalized_text,
+            source_app: &source_app,
+            source_window: snapshot.source_window.as_deref(),
+            hash: &hash,
+            size_bytes: text.len() as i64,
+            created_at: &now,
+            sync_id: &sync_id,
+            device_id: &device_id,
+        },
+        ClipboardContent::Text(text),
+        &snapshot.formats,
     )?;
-
-    connection.execute(
-        "INSERT INTO clipboard_formats (
-            id, item_id, format_name, mime_type, data_kind, data_text, size_bytes, priority, created_at
-        ) VALUES (?1, ?2, 'text/plain', 'text/plain', 'text', ?3, ?4, 100, ?5)",
-        params![format!("{id}-format-text"), id, text, size_bytes, now],
-    )?;
-
-    for (index, format) in snapshot.formats.iter().enumerate() {
-        connection.execute(
-            "INSERT OR IGNORE INTO clipboard_formats (
-                id, item_id, format_name, mime_type, data_kind, data_text, size_bytes, priority, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7)",
-            params![
-                format!("{id}-format-{index}"),
-                id,
-                format.format_name,
-                format.mime_type,
-                format.data_kind,
-                50 - index as i64,
-                now
-            ],
-        )?;
-    }
-
-    upsert_fts(
-        &connection,
-        &id,
-        &title,
-        &preview_text,
-        &normalized_text,
-        &source_app,
-    )?;
-    sync_service::mark_item_created(&connection, &id, item_type, &sync_id, &device_id, &now)?;
 
     let item = load_item(&connection, &id)?;
     maybe_enforce_history_retention(&mut connection, &settings)?;
@@ -393,7 +315,7 @@ fn ingest_image_snapshot(
         return Ok(None);
     }
 
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let hash = hash_service::stable_bytes_hash(&image.bytes);
     let now = OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
@@ -425,855 +347,81 @@ fn ingest_image_snapshot(
     let id = Uuid::new_v4().to_string();
     let sync_id = Uuid::new_v4().to_string();
     let stored_blob = blob_service::store_image(app, &id, &image)?;
-    let title = format!("图片 {} x {}", image.width, image.height);
+    let title = format!("图片 {} × {}", image.width, image.height);
     let preview_text = format!(
-        "图片 {} x {} {}",
+        "图片 {} × {} {}",
         image.width,
         image.height,
         stored_blob.extension.to_uppercase()
     );
 
-    connection.execute(
-        "INSERT INTO clipboard_items (
-            id, type, title, preview_text, normalized_text, source_app, source_window,
-            hash, size_bytes, is_pinned, sensitive_score, copied_at, created_at, updated_at, used_count,
-            sync_id, device_id, revision, deleted_at, sync_status, last_synced_at
-        ) VALUES (?1, 'image', ?2, ?3, '', ?4, ?5, ?6, ?7, 0, 0, ?8, ?8, ?8, 0,
-                  ?9, ?10, 1, NULL, 'pending', NULL)",
-        params![
-            id,
-            title,
-            preview_text,
-            source_app,
-            source_window,
-            hash,
-            stored_blob.size_bytes,
-            now,
-            sync_id,
-            device_id
-        ],
-    )?;
-
-    connection.execute(
-        "INSERT INTO clipboard_formats (
-            id, item_id, format_name, mime_type, data_kind, data_path, size_bytes, priority, created_at
-        ) VALUES (?1, ?2, ?3, ?4, 'image_file', ?5, ?6, 100, ?7)",
-        params![
-            format!("{id}-format-image"),
-            id,
-            format!("image/{}", stored_blob.extension),
-            stored_blob.mime_type,
-            stored_blob.image_path.to_string_lossy().to_string(),
-            stored_blob.size_bytes,
-            now
-        ],
-    )?;
-
-    let thumbnail_size = std::fs::metadata(&stored_blob.thumbnail_path)
-        .map(|metadata| metadata.len() as i64)
-        .unwrap_or(0);
-    connection.execute(
-        "INSERT INTO clipboard_formats (
-            id, item_id, format_name, mime_type, data_kind, data_path, size_bytes, priority, created_at
-        ) VALUES (?1, ?2, 'thumbnail/png', 'image/png', 'image_file', ?3, ?4, 90, ?5)",
-        params![
-            format!("{id}-format-thumbnail"),
-            id,
-            stored_blob.thumbnail_path.to_string_lossy().to_string(),
-            thumbnail_size,
-            now
-        ],
-    )?;
-
-    for (index, format) in snapshot.formats.iter().enumerate() {
-        connection.execute(
-            "INSERT OR IGNORE INTO clipboard_formats (
-                id, item_id, format_name, mime_type, data_kind, data_text, size_bytes, priority, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6, ?7)",
-            params![
-                format!("{id}-format-raw-{index}"),
-                id,
-                format.format_name,
-                format.mime_type,
-                format.data_kind,
-                40 - index as i64,
-                now
-            ],
-        )?;
-    }
-
-    upsert_fts(&connection, &id, &title, &preview_text, "", &source_app)?;
-    sync_service::mark_item_created(&connection, &id, "image", &sync_id, &device_id, &now)?;
-    match blob_service::prepare_image_sync_blobs(
+    let mut pending_files = blob_service::PendingBlobFiles::default();
+    pending_files.track_created(&stored_blob.image_path);
+    pending_files.track_created(&stored_blob.thumbnail_path);
+    let thumbnail_size = std::fs::metadata(&stored_blob.thumbnail_path)?.len() as i64;
+    let sync_blobs = match blob_service::prepare_image_sync_blobs(
         app,
         &id,
         &stored_blob.image_path,
         stored_blob.size_bytes,
         &settings.image_sync,
-    )
-    .and_then(|blobs| sync_blob_service::insert_image_sync_blobs(&connection, &id, &blobs, &now))
-    {
-        Ok(count) if count > 0 => logger::info(
+    ) {
+        Ok(blobs) => blobs,
+        Err(error) => {
+            logger::error(
+                app,
+                "image_sync_blob_prepare_failed",
+                format!("item_id={id} error={error}"),
+            );
+            Vec::new()
+        }
+    };
+    for blob in &sync_blobs {
+        if blob.local_path != stored_blob.image_path {
+            pending_files.track_created(&blob.local_path);
+        }
+    }
+    clipboard_write_service::insert_record(
+        &mut connection,
+        &NewClipboardRecord {
+            id: &id,
+            item_type: "image",
+            title: &title,
+            preview_text: &preview_text,
+            normalized_text: "",
+            source_app: &source_app,
+            source_window: source_window.as_deref(),
+            hash: &hash,
+            size_bytes: stored_blob.size_bytes,
+            created_at: &now,
+            sync_id: &sync_id,
+            device_id: &device_id,
+        },
+        ClipboardContent::Image {
+            blob: &stored_blob,
+            thumbnail_size,
+            sync_blobs: &sync_blobs,
+        },
+        &snapshot.formats,
+    )?;
+    // From this point the files are referenced by committed rows.
+    pending_files.commit();
+    if !sync_blobs.is_empty() {
+        logger::info(
             app,
             "image_sync_blobs_prepared",
             format!(
-                "item_id={id} count={count} mode={}",
-                settings.image_sync.mode
+                "item_id={id} count={} mode={}",
+                sync_blobs.len(),
+                settings.image_sync.mode,
             ),
-        ),
-        Ok(_) => {}
-        Err(error) => logger::error(
-            app,
-            "image_sync_blob_prepare_failed",
-            format!("item_id={id} error={error}"),
-        ),
+        );
     }
 
     let item = load_item(&connection, &id)?;
     maybe_enforce_history_retention(&mut connection, settings)?;
     logger::info(app, "clipboard_stored", format!("item_id={id} type=image"));
     Ok(Some(item))
-}
-
-fn enforce_history_retention_for_connection(
-    connection: &mut Connection,
-    settings: &CliplySettings,
-) -> Result<RetentionCleanupResult, CliplyError> {
-    LAST_RETENTION_AT.store(
-        OffsetDateTime::now_utc().unix_timestamp(),
-        Ordering::Relaxed,
-    );
-    let now = current_timestamp()?;
-    let auto_delete_before = if settings.auto_delete_days == 0 {
-        None
-    } else {
-        let cutoff = OffsetDateTime::now_utc() - Duration::days(settings.auto_delete_days as i64);
-        Some(format_timestamp(cutoff)?)
-    };
-    let policy = HistoryRetentionPolicy {
-        max_history_items: settings.max_history_items,
-        auto_delete_before,
-        updated_at: now,
-    };
-
-    apply_history_retention_policy(connection, &policy)
-}
-
-fn apply_history_retention_policy(
-    connection: &mut Connection,
-    policy: &HistoryRetentionPolicy,
-) -> Result<RetentionCleanupResult, CliplyError> {
-    let transaction = connection.transaction()?;
-    let mut item_ids: Vec<String> = Vec::new();
-
-    if let Some(auto_delete_before) = policy.auto_delete_before.as_deref() {
-        let mut statement = transaction.prepare(
-            "SELECT id
-             FROM clipboard_items
-             WHERE is_deleted = 0
-               AND deleted_at IS NULL
-               AND is_pinned = 0
-               AND datetime(copied_at) < datetime(?1)",
-        )?;
-        let rows =
-            statement.query_map(params![auto_delete_before], |row| row.get::<_, String>(0))?;
-        for row in rows {
-            item_ids.push(row?);
-        }
-    }
-
-    if policy.max_history_items > 0 {
-        let mut statement = transaction.prepare(
-            "SELECT id
-             FROM clipboard_items
-             WHERE is_deleted = 0
-               AND deleted_at IS NULL
-               AND is_pinned = 0
-             ORDER BY datetime(copied_at) DESC, copied_at DESC, id DESC
-             LIMIT -1 OFFSET ?1",
-        )?;
-        let rows = statement.query_map(params![i64::from(policy.max_history_items)], |row| {
-            row.get::<_, String>(0)
-        })?;
-        for row in rows {
-            item_ids.push(row?);
-        }
-    }
-
-    item_ids.sort();
-    item_ids.dedup();
-
-    let mut deleted_items = 0;
-    for item_id in item_ids {
-        let affected = transaction.execute(
-            "UPDATE clipboard_items
-             SET is_deleted = 1,
-                 deleted_at = ?2,
-                 revision = COALESCE(revision, 1) + 1,
-                 sync_status = 'pending',
-                 updated_at = ?2
-             WHERE id = ?1
-               AND is_deleted = 0
-               AND deleted_at IS NULL
-               AND is_pinned = 0",
-            params![item_id, policy.updated_at],
-        )?;
-
-        if affected > 0 {
-            deleted_items += affected;
-            transaction.execute(
-                "DELETE FROM clipboard_items_fts WHERE item_id = ?1",
-                params![item_id],
-            )?;
-            sync_service::mark_item_deleted(&transaction, &item_id, &policy.updated_at)?;
-            sync_blob_service::mark_item_blobs_deleted(&transaction, &item_id, &policy.updated_at)?;
-        }
-    }
-
-    transaction.commit()?;
-    Ok(RetentionCleanupResult { deleted_items })
-}
-
-struct HistoryRetentionPolicy {
-    max_history_items: u32,
-    auto_delete_before: Option<String>,
-    updated_at: String,
-}
-
-fn load_items(
-    connection: &Connection,
-    item_type: &str,
-    pinned_only: bool,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<ClipboardItemDto>, CliplyError> {
-    let mut statement = connection.prepare(
-        "SELECT id, type, COALESCE(title, ''), COALESCE(preview_text, ''),
-                COALESCE(source_app, ''), source_window, copied_at, created_at,
-                COALESCE(size_bytes, 0), is_pinned, COALESCE(sensitive_score, 0),
-                NOT EXISTS (
-                    SELECT 1
-                    FROM clipboard_formats cf
-                    WHERE cf.item_id = clipboard_items.id
-                      AND cf.data_kind IN ('text', 'html', 'image_file')
-                      AND (
-                        COALESCE(cf.data_text, '') <> ''
-                        OR COALESCE(cf.data_path, '') <> ''
-                      )
-                )
-         FROM clipboard_items
-         WHERE is_deleted = 0 AND deleted_at IS NULL
-           AND (?1 = '' OR type = ?1)
-           AND (?2 = 0 OR is_pinned = 1)
-         ORDER BY is_pinned DESC, copied_at DESC
-         LIMIT ?3 OFFSET ?4",
-    )?;
-
-    let pinned_only = if pinned_only { 1 } else { 0 };
-    let rows = statement.query_map(params![item_type, pinned_only, limit, offset], map_item_row)?;
-
-    collect_items(connection, rows)
-}
-
-fn load_item(connection: &Connection, id: &str) -> Result<ClipboardItemDto, CliplyError> {
-    let mut item = connection.query_row(
-        "SELECT id, type, COALESCE(title, ''), COALESCE(preview_text, ''),
-                COALESCE(source_app, ''), source_window, copied_at, created_at,
-                COALESCE(size_bytes, 0), is_pinned, COALESCE(sensitive_score, 0),
-                NOT EXISTS (
-                    SELECT 1
-                    FROM clipboard_formats cf
-                    WHERE cf.item_id = clipboard_items.id
-                      AND cf.data_kind IN ('text', 'html', 'image_file')
-                      AND (
-                        COALESCE(cf.data_text, '') <> ''
-                        OR COALESCE(cf.data_path, '') <> ''
-                      )
-                )
-         FROM clipboard_items
-         WHERE id = ?1 AND is_deleted = 0 AND deleted_at IS NULL",
-        params![id],
-        |row| {
-            let item_type: String = row.get(1)?;
-            Ok(ClipboardItemDto {
-                id: row.get(0)?,
-                item_type: parse_item_type(&item_type),
-                title: row.get(2)?,
-                preview_text: row.get(3)?,
-                source_app: row.get(4)?,
-                source_window: row.get(5)?,
-                copied_at: row.get(6)?,
-                created_at: row.get(7)?,
-                relative_time: String::new(),
-                size_bytes: row.get(8)?,
-                is_pinned: row.get::<_, i64>(9)? == 1,
-                sensitive_score: row.get(10)?,
-                is_redacted: row.get::<_, i64>(11)? == 1,
-                tags: Vec::new(),
-                thumbnail_path: None,
-            })
-        },
-    )?;
-    item.tags = load_tags(connection, &item.id)?;
-    item.thumbnail_path = load_image_path(connection, &item.id, true)?;
-    hydrate_image_display_size(connection, &mut item)?;
-    Ok(item)
-}
-
-fn load_formats(
-    connection: &Connection,
-    item_id: &str,
-) -> Result<Vec<ClipboardFormatDto>, CliplyError> {
-    let mut statement = connection.prepare(
-        "SELECT format_name, mime_type, data_kind, COALESCE(size_bytes, 0)
-         FROM clipboard_formats
-         WHERE item_id = ?1
-         ORDER BY priority DESC, created_at ASC",
-    )?;
-
-    let rows = statement.query_map(params![item_id], |row| {
-        Ok(ClipboardFormatDto {
-            format_name: row.get(0)?,
-            mime_type: row.get(1)?,
-            data_kind: row.get(2)?,
-            size_bytes: row.get(3)?,
-        })
-    })?;
-
-    let mut formats = Vec::new();
-    for row in rows {
-        formats.push(row?);
-    }
-
-    Ok(formats)
-}
-
-fn hydrate_image_display_size(
-    connection: &Connection,
-    item: &mut ClipboardItemDto,
-) -> Result<(), CliplyError> {
-    if item.item_type != ClipboardItemType::Image {
-        return Ok(());
-    }
-
-    if let Some(size_bytes) = sync_blob_service::available_image_display_size(connection, &item.id)?
-    {
-        item.size_bytes = size_bytes;
-    }
-
-    Ok(())
-}
-
-fn load_full_text(connection: &Connection, item_id: &str) -> Result<Option<String>, CliplyError> {
-    let mut statement = connection.prepare(
-        "SELECT data_text
-         FROM clipboard_formats
-         WHERE item_id = ?1 AND data_kind IN ('text', 'html')
-         ORDER BY priority DESC, created_at ASC
-         LIMIT 1",
-    )?;
-
-    let result = statement.query_row(params![item_id], |row| row.get(0));
-    match result {
-        Ok(value) => Ok(value),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn load_image_path(
-    connection: &Connection,
-    item_id: &str,
-    thumbnail: bool,
-) -> Result<Option<String>, CliplyError> {
-    let primary_result = if thumbnail {
-        query_image_path(
-            connection,
-            "SELECT data_path
-             FROM clipboard_formats
-             WHERE item_id = ?1
-               AND data_kind = 'image_file'
-               AND format_name = 'thumbnail/png'
-               AND data_path IS NOT NULL
-             ORDER BY priority DESC, created_at ASC
-             LIMIT 1",
-            item_id,
-        )
-    } else {
-        query_image_path(
-            connection,
-            "SELECT data_path
-             FROM clipboard_formats
-             WHERE item_id = ?1
-               AND data_kind = 'image_file'
-               AND format_name <> 'thumbnail/png'
-               AND data_path IS NOT NULL
-             ORDER BY priority DESC, created_at ASC
-             LIMIT 1",
-            item_id,
-        )
-    };
-
-    match primary_result? {
-        Some(value) if std::path::Path::new(&value).exists() => Ok(Some(value)),
-        Some(_) | None => load_sync_blob_image_path(connection, item_id, thumbnail),
-    }
-}
-
-fn query_image_path(
-    connection: &Connection,
-    sql: &str,
-    item_id: &str,
-) -> Result<Option<String>, CliplyError> {
-    match connection.query_row(sql, params![item_id], |row| row.get::<_, String>(0)) {
-        Ok(value) => Ok(Some(value)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn load_sync_blob_image_path(
-    connection: &Connection,
-    item_id: &str,
-    thumbnail: bool,
-) -> Result<Option<String>, CliplyError> {
-    let blob_types = if thumbnail {
-        ["preview", "compressed", "original"]
-    } else {
-        ["original", "compressed", "preview"]
-    };
-    let result = connection.query_row(
-        "SELECT local_path
-         FROM sync_blobs
-         WHERE item_id = ?1
-           AND blob_type IN (?2, ?3, ?4)
-           AND local_path IS NOT NULL
-           AND deleted_at IS NULL
-         ORDER BY CASE blob_type
-           WHEN ?2 THEN 0
-           WHEN ?3 THEN 1
-           ELSE 2
-         END,
-         created_at DESC
-         LIMIT 1",
-        params![item_id, blob_types[0], blob_types[1], blob_types[2]],
-        |row| row.get::<_, String>(0),
-    );
-
-    match result {
-        Ok(value) if std::path::Path::new(&value).exists() => Ok(Some(value)),
-        Ok(_) => Ok(None),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) if is_missing_sync_blobs_table(&error) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn is_missing_sync_blobs_table(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(_, Some(message))
-            if message.contains("no such table: sync_blobs")
-    )
-}
-
-fn image_dimensions_from_preview(preview_text: &str) -> (Option<u32>, Option<u32>) {
-    let parts = preview_text.split_whitespace().collect::<Vec<_>>();
-    if parts.len() < 4 || !matches!(parts[0], "Image" | "图片") || !matches!(parts[2], "x" | "×")
-    {
-        return (None, None);
-    }
-
-    let width = parts[1].parse::<u32>().ok();
-    let height = parts[3].parse::<u32>().ok();
-    (width, height)
-}
-
-fn load_tags(connection: &Connection, item_id: &str) -> Result<Vec<String>, CliplyError> {
-    let mut statement =
-        connection.prepare("SELECT tag FROM clipboard_tags WHERE item_id = ?1 ORDER BY tag ASC")?;
-    let rows = statement.query_map(params![item_id], |row| row.get(0))?;
-
-    let mut tags = Vec::new();
-    for row in rows {
-        tags.push(row?);
-    }
-
-    Ok(tags)
-}
-
-fn parse_item_type(value: &str) -> ClipboardItemType {
-    match value {
-        "link" => ClipboardItemType::Link,
-        "image" => ClipboardItemType::Image,
-        "code" => ClipboardItemType::Code,
-        _ => ClipboardItemType::Text,
-    }
-}
-
-fn find_existing_item_id(
-    connection: &Connection,
-    hash: &str,
-) -> Result<Option<String>, CliplyError> {
-    let result = connection.query_row(
-        "SELECT id FROM clipboard_items WHERE hash = ?1 AND is_deleted = 0 AND deleted_at IS NULL LIMIT 1",
-        params![hash],
-        |row| row.get(0),
-    );
-
-    match result {
-        Ok(id) => Ok(Some(id)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn search_items(
-    connection: &Connection,
-    query: &str,
-    item_type: &str,
-    pinned_only: bool,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<ClipboardItemDto>, CliplyError> {
-    let pinned_only = if pinned_only { 1 } else { 0 };
-    // The stored columns keep their original casing, but SQLite LIKE is already
-    // case-insensitive for ASCII and CJK has no case, so the query (lowercased
-    // by normalize_query) can match directly without per-row lower() calls.
-    let like_query = format!("%{}%", escape_like(query));
-
-    if let Some(fts_query) = build_fts_query(query) {
-        let mut statement = connection.prepare(
-            "SELECT ci.id, ci.type, COALESCE(ci.title, ''),
-                    COALESCE(ci.preview_text, ''), COALESCE(ci.source_app, ''),
-                    ci.source_window, ci.copied_at, ci.created_at,
-                    COALESCE(ci.size_bytes, 0), ci.is_pinned, COALESCE(ci.sensitive_score, 0),
-                    NOT EXISTS (
-                        SELECT 1
-                        FROM clipboard_formats cf
-                        WHERE cf.item_id = ci.id
-                          AND cf.data_kind IN ('text', 'html', 'image_file')
-                          AND (
-                            COALESCE(cf.data_text, '') <> ''
-                            OR COALESCE(cf.data_path, '') <> ''
-                          )
-                    )
-             FROM clipboard_items ci
-             WHERE ci.is_deleted = 0
-               AND ci.deleted_at IS NULL
-               AND (?3 = '' OR ci.type = ?3)
-               AND (?4 = 0 OR ci.is_pinned = 1)
-               AND (
-                    ci.id IN (
-                        SELECT item_id
-                        FROM clipboard_items_fts
-                        WHERE clipboard_items_fts MATCH ?1
-                    )
-                    OR COALESCE(ci.title, '') LIKE ?2 ESCAPE '\\'
-                    OR COALESCE(ci.preview_text, '') LIKE ?2 ESCAPE '\\'
-                    OR COALESCE(ci.normalized_text, '') LIKE ?2 ESCAPE '\\'
-                    OR COALESCE(ci.source_app, '') LIKE ?2 ESCAPE '\\'
-                    OR COALESCE(ci.source_window, '') LIKE ?2 ESCAPE '\\'
-                    OR EXISTS (
-                        SELECT 1
-                        FROM clipboard_tags tag
-                        WHERE tag.item_id = ci.id
-                          AND tag.tag LIKE ?2 ESCAPE '\\'
-                    )
-               )
-             ORDER BY ci.is_pinned DESC, ci.copied_at DESC
-             LIMIT ?5 OFFSET ?6",
-        )?;
-
-        let rows = statement.query_map(
-            params![fts_query, like_query, item_type, pinned_only, limit, offset],
-            map_item_row,
-        )?;
-
-        return collect_items(connection, rows);
-    }
-
-    let mut statement = connection.prepare(
-        "SELECT ci.id, ci.type, COALESCE(ci.title, ''),
-                COALESCE(ci.preview_text, ''), COALESCE(ci.source_app, ''),
-                ci.source_window, ci.copied_at, ci.created_at,
-                COALESCE(ci.size_bytes, 0), ci.is_pinned, COALESCE(ci.sensitive_score, 0),
-                NOT EXISTS (
-                    SELECT 1
-                    FROM clipboard_formats cf
-                    WHERE cf.item_id = ci.id
-                      AND cf.data_kind IN ('text', 'html', 'image_file')
-                      AND (
-                        COALESCE(cf.data_text, '') <> ''
-                        OR COALESCE(cf.data_path, '') <> ''
-                      )
-                )
-         FROM clipboard_items ci
-         WHERE ci.is_deleted = 0
-           AND ci.deleted_at IS NULL
-           AND (?2 = '' OR ci.type = ?2)
-           AND (?3 = 0 OR ci.is_pinned = 1)
-           AND (
-                COALESCE(ci.title, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(ci.preview_text, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(ci.normalized_text, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(ci.source_app, '') LIKE ?1 ESCAPE '\\'
-                OR COALESCE(ci.source_window, '') LIKE ?1 ESCAPE '\\'
-                OR EXISTS (
-                    SELECT 1
-                    FROM clipboard_tags tag
-                    WHERE tag.item_id = ci.id
-                      AND tag.tag LIKE ?1 ESCAPE '\\'
-                )
-           )
-         ORDER BY ci.is_pinned DESC, ci.copied_at DESC
-         LIMIT ?4 OFFSET ?5",
-    )?;
-
-    let rows = statement.query_map(
-        params![like_query, item_type, pinned_only, limit, offset],
-        map_item_row,
-    )?;
-
-    collect_items(connection, rows)
-}
-
-fn collect_items<I>(connection: &Connection, rows: I) -> Result<Vec<ClipboardItemDto>, CliplyError>
-where
-    I: IntoIterator<Item = rusqlite::Result<ClipboardItemDto>>,
-{
-    let mut items = Vec::new();
-    for row in rows {
-        items.push(row?);
-    }
-
-    hydrate_items_batch(connection, &mut items)?;
-    Ok(items)
-}
-
-/// Fills tags, thumbnail paths, and image display sizes for a whole page of
-/// items with three batched queries instead of 3-5 queries per row.
-fn hydrate_items_batch(
-    connection: &Connection,
-    items: &mut [ClipboardItemDto],
-) -> Result<(), CliplyError> {
-    if items.is_empty() {
-        return Ok(());
-    }
-
-    let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
-    let mut tags_by_item = load_tags_batch(connection, &ids)?;
-    let format_paths = load_image_format_paths_batch(connection, &ids)?;
-    let blob_paths = load_sync_blob_paths_batch(connection, &ids)?;
-
-    for item in items.iter_mut() {
-        item.tags = tags_by_item.remove(item.id.as_str()).unwrap_or_default();
-        let formats = format_paths.get(item.id.as_str());
-        let blobs = blob_paths.get(item.id.as_str());
-        item.thumbnail_path = resolve_thumbnail_path(formats, blobs);
-        if item.item_type == ClipboardItemType::Image {
-            if let Some(size_bytes) = resolve_image_display_size(formats, blobs) {
-                item.size_bytes = size_bytes;
-            }
-        }
-    }
-
-    Ok(())
-}
-
-#[derive(Default)]
-struct ItemImagePaths {
-    thumbnail_paths: Vec<String>,
-    image_paths: Vec<(String, i64)>,
-}
-
-#[derive(Default)]
-struct ItemBlobPaths {
-    // (blob_type, local_path, size_bytes) ordered preview -> compressed -> original
-    blobs: Vec<(String, String, i64)>,
-}
-
-fn in_clause_chunks<'a>(ids: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
-    ids.chunks(200)
-}
-
-fn load_tags_batch(
-    connection: &Connection,
-    ids: &[&str],
-) -> Result<HashMap<String, Vec<String>>, CliplyError> {
-    let mut tags_by_item: HashMap<String, Vec<String>> = HashMap::new();
-    for chunk in in_clause_chunks(ids) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT item_id, tag FROM clipboard_tags
-             WHERE item_id IN ({placeholders})
-             ORDER BY tag ASC"
-        );
-        let mut statement = connection.prepare(&sql)?;
-        let rows = statement.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        for row in rows {
-            let (item_id, tag) = row?;
-            tags_by_item.entry(item_id).or_default().push(tag);
-        }
-    }
-
-    Ok(tags_by_item)
-}
-
-fn load_image_format_paths_batch(
-    connection: &Connection,
-    ids: &[&str],
-) -> Result<HashMap<String, ItemImagePaths>, CliplyError> {
-    let mut paths_by_item: HashMap<String, ItemImagePaths> = HashMap::new();
-    for chunk in in_clause_chunks(ids) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT item_id, format_name, data_path, COALESCE(size_bytes, 0)
-             FROM clipboard_formats
-             WHERE item_id IN ({placeholders})
-               AND data_kind = 'image_file'
-               AND data_path IS NOT NULL
-             ORDER BY priority DESC, created_at ASC"
-        );
-        let mut statement = connection.prepare(&sql)?;
-        let rows = statement.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (item_id, format_name, data_path, size_bytes) = row?;
-            let entry = paths_by_item.entry(item_id).or_default();
-            if format_name == "thumbnail/png" {
-                entry.thumbnail_paths.push(data_path);
-            } else {
-                entry.image_paths.push((data_path, size_bytes));
-            }
-        }
-    }
-
-    Ok(paths_by_item)
-}
-
-fn load_sync_blob_paths_batch(
-    connection: &Connection,
-    ids: &[&str],
-) -> Result<HashMap<String, ItemBlobPaths>, CliplyError> {
-    let mut blobs_by_item: HashMap<String, ItemBlobPaths> = HashMap::new();
-    for chunk in in_clause_chunks(ids) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let sql = format!(
-            "SELECT item_id, blob_type, local_path, COALESCE(size_bytes, 0)
-             FROM sync_blobs
-             WHERE item_id IN ({placeholders})
-               AND blob_type IN ('preview', 'compressed', 'original')
-               AND local_path IS NOT NULL
-               AND COALESCE(local_path, '') <> ''
-               AND deleted_at IS NULL
-             ORDER BY CASE blob_type
-               WHEN 'preview' THEN 0
-               WHEN 'compressed' THEN 1
-               ELSE 2
-             END,
-             created_at DESC"
-        );
-        let mut statement = match connection.prepare(&sql) {
-            Ok(statement) => statement,
-            Err(error) if is_missing_sync_blobs_table_prepare(&error) => return Ok(blobs_by_item),
-            Err(error) => return Err(error.into()),
-        };
-        let rows = statement.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (item_id, blob_type, local_path, size_bytes) = row?;
-            blobs_by_item
-                .entry(item_id)
-                .or_default()
-                .blobs
-                .push((blob_type, local_path, size_bytes));
-        }
-    }
-
-    Ok(blobs_by_item)
-}
-
-fn is_missing_sync_blobs_table_prepare(error: &rusqlite::Error) -> bool {
-    matches!(
-        error,
-        rusqlite::Error::SqliteFailure(_, Some(message))
-            if message.contains("no such table: sync_blobs")
-    )
-}
-
-fn resolve_thumbnail_path(
-    formats: Option<&ItemImagePaths>,
-    blobs: Option<&ItemBlobPaths>,
-) -> Option<String> {
-    if let Some(formats) = formats {
-        for path in &formats.thumbnail_paths {
-            if std::path::Path::new(path).exists() {
-                return Some(path.clone());
-            }
-        }
-    }
-
-    // Fallback: smallest available sync blob (already ordered preview-first).
-    if let Some(blobs) = blobs {
-        for (_, path, _) in &blobs.blobs {
-            if std::path::Path::new(path).exists() {
-                return Some(path.clone());
-            }
-        }
-    }
-
-    None
-}
-
-fn resolve_image_display_size(
-    formats: Option<&ItemImagePaths>,
-    blobs: Option<&ItemBlobPaths>,
-) -> Option<i64> {
-    if let Some(formats) = formats {
-        for (path, stored_size) in &formats.image_paths {
-            if std::path::Path::new(path).exists() {
-                let actual = std::fs::metadata(path)
-                    .map(|metadata| metadata.len() as i64)
-                    .unwrap_or(*stored_size);
-                return Some(actual.max(0));
-            }
-        }
-    }
-
-    if let Some(blobs) = blobs {
-        // Display size prefers original -> compressed -> preview.
-        let mut ordered: Vec<&(String, String, i64)> = blobs.blobs.iter().collect();
-        ordered.sort_by_key(|(blob_type, _, _)| match blob_type.as_str() {
-            "original" => 0,
-            "compressed" => 1,
-            _ => 2,
-        });
-        for (_, path, stored_size) in ordered {
-            if std::path::Path::new(path).exists() {
-                let actual = std::fs::metadata(path)
-                    .map(|metadata| metadata.len() as i64)
-                    .unwrap_or(*stored_size);
-                return Some(actual.max(0));
-            }
-        }
-    }
-
-    None
 }
 
 fn source_app_from_snapshot(snapshot: &ClipboardSnapshot) -> String {
@@ -1284,80 +432,6 @@ fn source_app_from_snapshot(snapshot: &ClipboardSnapshot) -> String {
         .filter(|source_app| !source_app.is_empty())
         .unwrap_or("Windows Clipboard")
         .to_string()
-}
-
-fn map_item_row(row: &Row<'_>) -> rusqlite::Result<ClipboardItemDto> {
-    let id: String = row.get(0)?;
-    let item_type: String = row.get(1)?;
-    Ok(ClipboardItemDto {
-        tags: Vec::new(),
-        id,
-        item_type: parse_item_type(&item_type),
-        title: row.get(2)?,
-        preview_text: row.get(3)?,
-        source_app: row.get(4)?,
-        source_window: row.get(5)?,
-        copied_at: row.get(6)?,
-        created_at: row.get(7)?,
-        relative_time: String::new(),
-        size_bytes: row.get(8)?,
-        is_pinned: row.get::<_, i64>(9)? == 1,
-        sensitive_score: row.get(10)?,
-        is_redacted: row.get::<_, i64>(11)? == 1,
-        thumbnail_path: None,
-    })
-}
-
-fn build_fts_query(query: &str) -> Option<String> {
-    let terms = query
-        .split_whitespace()
-        .filter_map(|term| {
-            let sanitized = term
-                .chars()
-                .filter(|character| character.is_alphanumeric() || *character == '_')
-                .collect::<String>();
-            if sanitized.is_empty() {
-                None
-            } else {
-                Some(format!("\"{}\"", sanitized.replace('"', "\"\"")))
-            }
-        })
-        .collect::<Vec<_>>();
-
-    if terms.is_empty() {
-        None
-    } else {
-        Some(terms.join(" AND "))
-    }
-}
-
-fn escape_like(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
-}
-
-fn upsert_fts(
-    connection: &Connection,
-    item_id: &str,
-    title: &str,
-    preview_text: &str,
-    normalized_text: &str,
-    source_app: &str,
-) -> Result<(), CliplyError> {
-    connection.execute(
-        "DELETE FROM clipboard_items_fts WHERE item_id = ?1",
-        params![item_id],
-    )?;
-    connection.execute(
-        "INSERT INTO clipboard_items_fts (
-            item_id, title, preview_text, normalized_text, source_app
-        ) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![item_id, title, preview_text, normalized_text, source_app],
-    )?;
-
-    Ok(())
 }
 
 fn title_from_text(value: &str) -> String {
@@ -1402,9 +476,9 @@ fn format_timestamp(value: OffsetDateTime) -> Result<String, CliplyError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        apply_history_retention_policy, find_existing_item_id, load_items, search_items,
-        HistoryRetentionPolicy,
+    use super::{find_existing_item_id, load_items, search_items};
+    use crate::services::clipboard_retention_service::{
+        apply_history_retention_policy, HistoryRetentionPolicy,
     };
     use rusqlite::{params, Connection};
 

@@ -109,25 +109,43 @@ pub fn load_uploadable_blobs(connection: &Connection) -> Result<Vec<SyncBlobReco
 pub fn load_missing_local_blobs(
     connection: &Connection,
 ) -> Result<Vec<SyncBlobRecord>, CliplyError> {
-    let mut statement = match connection.prepare(
-        "SELECT id, item_id, blob_type, local_path, remote_path,
-                COALESCE(size_bytes, 0), hash
-         FROM sync_blobs
-         WHERE deleted_at IS NULL
-           AND remote_path IS NOT NULL
-           AND COALESCE(remote_path, '') <> ''
-         ORDER BY datetime(created_at) ASC, id ASC
-         LIMIT 200",
-    ) {
-        Ok(statement) => statement,
-        Err(error) if is_missing_sync_blobs_table(&error) => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-
-    Ok(collect_blob_records(&mut statement)?
-        .into_iter()
-        .filter(|record| local_blob_file_missing(record.local_path.as_deref()))
-        .collect())
+    const PAGE_SIZE: usize = 200;
+    let mut cursor: Option<String> = None;
+    let mut missing = Vec::new();
+    loop {
+        // Page by the primary key, advancing even when every file exists.
+        // No OFFSET or timestamp sort is needed to discover missing files.
+        let query = format!(
+            "SELECT id, item_id, blob_type, local_path, remote_path,
+                    COALESCE(size_bytes, 0), hash
+             FROM sync_blobs
+             WHERE deleted_at IS NULL AND remote_path IS NOT NULL AND remote_path <> ''
+               {}
+             ORDER BY id ASC LIMIT {PAGE_SIZE}",
+            if cursor.is_some() { "AND id > ?1" } else { "" },
+        );
+        let mut statement = match connection.prepare_cached(&query) {
+            Ok(statement) => statement,
+            Err(error) if is_missing_sync_blobs_table(&error) => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let records = statement
+            .query_map(rusqlite::params_from_iter(cursor.iter()), map_blob_record)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let page_len = records.len();
+        for record in records {
+            cursor = Some(record.id.clone());
+            if local_blob_file_missing(record.local_path.as_deref()) {
+                missing.push(record);
+                if missing.len() == PAGE_SIZE {
+                    return Ok(missing);
+                }
+            }
+        }
+        if page_len < PAGE_SIZE {
+            return Ok(missing);
+        }
+    }
 }
 
 pub fn mark_blob_uploaded(
@@ -283,23 +301,25 @@ pub fn remote_blob_path(record: &SyncBlobRecord) -> String {
 fn collect_blob_records(
     statement: &mut rusqlite::Statement<'_>,
 ) -> Result<Vec<SyncBlobRecord>, CliplyError> {
-    let rows = statement.query_map([], |row| {
-        Ok(SyncBlobRecord {
-            id: row.get(0)?,
-            item_id: row.get(1)?,
-            blob_type: row.get(2)?,
-            local_path: row.get(3)?,
-            remote_path: row.get(4)?,
-            size_bytes: row.get(5)?,
-            hash: row.get(6)?,
-        })
-    })?;
+    let rows = statement.query_map([], map_blob_record)?;
 
     let mut records = Vec::new();
     for row in rows {
         records.push(row?);
     }
     Ok(records)
+}
+
+fn map_blob_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncBlobRecord> {
+    Ok(SyncBlobRecord {
+        id: row.get(0)?,
+        item_id: row.get(1)?,
+        blob_type: row.get(2)?,
+        local_path: row.get(3)?,
+        remote_path: row.get(4)?,
+        size_bytes: row.get(5)?,
+        hash: row.get(6)?,
+    })
 }
 
 fn clipboard_item_is_image(connection: &Connection, item_id: &str) -> Result<bool, CliplyError> {
@@ -474,8 +494,8 @@ fn is_missing_sync_blobs_table(error: &rusqlite::Error) -> bool {
 mod tests {
     use super::{
         available_image_display_size, build_remote_blob_envelope, decrypt_remote_blob_envelope,
-        refresh_item_display_size_from_available_image, remote_blob_path, SyncBlobRecord,
-        REMOTE_BLOB_EXTENSION,
+        load_missing_local_blobs, refresh_item_display_size_from_available_image, remote_blob_path,
+        SyncBlobRecord, REMOTE_BLOB_EXTENSION,
     };
     use crate::services::hash_service;
     use rusqlite::{params, Connection};
@@ -613,6 +633,50 @@ mod tests {
 
         assert_eq!(display_size, Some(256_000));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn missing_blobs_scan_past_present_files_and_keep_batches_bounded() {
+        let root = std::env::temp_dir().join(format!("cliply-blob-pages-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let present = root.join("present.png");
+        fs::write(&present, b"image").unwrap();
+        let missing_path = root.join("removed.png");
+        for count in [201, 1000] {
+            let connection = setup_image_blob_connection();
+            for i in 0..count {
+                let path = if i == count - 1 {
+                    &missing_path
+                } else {
+                    &present
+                };
+                connection.execute(
+                    "INSERT INTO sync_blobs (id, item_id, blob_type, local_path, remote_path, hash, created_at)
+                     VALUES (?1, 'image', 'original', ?2, 'remote', 'hash', '2026-09-23')",
+                    params![format!("blob-{i:04}"), path.to_string_lossy()],
+                ).unwrap();
+            }
+            let missing = load_missing_local_blobs(&connection).unwrap();
+            assert_eq!(missing.len(), 1);
+            assert_eq!(missing[0].id, format!("blob-{:04}", count - 1));
+            // Empty and NULL paths also need recovery, but return at most 200.
+            connection
+                .execute("UPDATE sync_blobs SET local_path = NULL", [])
+                .unwrap();
+            assert_eq!(load_missing_local_blobs(&connection).unwrap().len(), 200);
+            connection
+                .execute("UPDATE sync_blobs SET local_path = ''", [])
+                .unwrap();
+            assert_eq!(load_missing_local_blobs(&connection).unwrap().len(), 200);
+            connection
+                .execute(
+                    "UPDATE sync_blobs SET local_path = ?1",
+                    params![present.to_string_lossy()],
+                )
+                .unwrap();
+            assert!(load_missing_local_blobs(&connection).unwrap().is_empty());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn setup_image_blob_connection() -> Connection {

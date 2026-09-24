@@ -1,9 +1,10 @@
 use crate::error::CliplyError;
+use crate::services::sync_control::{CancellableReader, SyncControl};
 use base64::{engine::general_purpose, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Cursor, Read};
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -17,6 +18,44 @@ pub trait SyncStorageProvider {
     fn write(&self, path: &str, data: &[u8]) -> Result<(), CliplyError>;
     fn delete(&self, path: &str) -> Result<(), CliplyError>;
     fn exists(&self, path: &str) -> Result<bool, CliplyError>;
+}
+
+pub(crate) struct ControlledProvider {
+    pub(crate) inner: Box<dyn SyncStorageProvider>,
+    pub(crate) control: SyncControl,
+}
+
+impl SyncStorageProvider for ControlledProvider {
+    fn list(&self, path: &str) -> Result<Vec<SyncStorageEntry>, CliplyError> {
+        self.control.check()?;
+        let result = self.inner.list(path);
+        self.control.check()?;
+        result
+    }
+    fn read(&self, path: &str) -> Result<Vec<u8>, CliplyError> {
+        self.control.check()?;
+        let result = self.inner.read(path);
+        self.control.check()?;
+        result
+    }
+    fn write(&self, path: &str, data: &[u8]) -> Result<(), CliplyError> {
+        self.control.check()?;
+        let result = self.inner.write(path, data);
+        self.control.check()?;
+        result
+    }
+    fn delete(&self, path: &str) -> Result<(), CliplyError> {
+        self.control.check()?;
+        let result = self.inner.delete(path);
+        self.control.check()?;
+        result
+    }
+    fn exists(&self, path: &str) -> Result<bool, CliplyError> {
+        self.control.check()?;
+        let result = self.inner.exists(path);
+        self.control.check()?;
+        result
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,7 +74,9 @@ pub struct SyncStorageEntry {
     rename_all = "kebab-case",
     rename_all_fields = "camelCase"
 )]
+#[derive(Default)]
 pub enum SyncProviderConfig {
+    #[default]
     Disabled,
     LocalFolder {
         path: String,
@@ -74,12 +115,6 @@ pub enum SyncProviderConfig {
         region: String,
         prefix: String,
     },
-}
-
-impl Default for SyncProviderConfig {
-    fn default() -> Self {
-        Self::Disabled
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -165,23 +200,33 @@ impl SyncStorageProvider for LocalFolderSyncProvider {
     }
 }
 
+/// D3：WebDAV 的超时语义保持不变（连接 / 读 / 写各 15s）。
+const WEBDAV_TIMEOUT: Duration = Duration::from_secs(15);
+
 #[derive(Debug, Clone)]
 pub struct WebdavSyncProvider {
     url: String,
     username: String,
     password: String,
     remote_path: String,
-    timeout: Duration,
+    /// D3：改为持有 Agent（连接池 + 15s 超时），不再每个请求重建。
+    agent: ureq::Agent,
 }
 
 impl WebdavSyncProvider {
     pub fn new(url: String, username: String, password: String, remote_path: String) -> Self {
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(WEBDAV_TIMEOUT)
+            .timeout_read(WEBDAV_TIMEOUT)
+            .timeout_write(WEBDAV_TIMEOUT)
+            .build();
+
         Self {
             url,
             username,
             password,
             remote_path,
-            timeout: Duration::from_secs(15),
+            agent,
         }
     }
 
@@ -196,12 +241,9 @@ impl WebdavSyncProvider {
         Ok(())
     }
 
-    fn agent(&self) -> ureq::Agent {
-        ureq::AgentBuilder::new()
-            .timeout_connect(self.timeout)
-            .timeout_read(self.timeout)
-            .timeout_write(self.timeout)
-            .build()
+    /// D3：Agent 在构造时创建一次，之后所有请求复用同一个连接池与超时配置。
+    fn agent(&self) -> &ureq::Agent {
+        &self.agent
     }
 
     fn parse_base_url(&self) -> Result<Url, CliplyError> {
@@ -465,6 +507,7 @@ pub struct FtpSyncProvider {
     secure: bool,
     remote_path: String,
     timeout: Duration,
+    control: SyncControl,
     // One sync cycle issues dozens of small FTP operations; reusing the
     // logged-in control connection avoids a TCP connect + login + QUIT per
     // operation. The session is returned here only after a successful
@@ -472,18 +515,21 @@ pub struct FtpSyncProvider {
     session: Mutex<Option<FtpConnection>>,
 }
 
-enum FtpConnection {
+enum FtpStreamKind {
     Plain(FtpStream),
     Secure(NativeTlsFtpStream),
 }
 
-impl Drop for FtpSyncProvider {
+struct FtpConnection {
+    stream: FtpStreamKind,
+    control: SyncControl,
+    timeout: Duration,
+}
+
+impl Drop for FtpConnection {
     fn drop(&mut self) {
-        if let Ok(mut session) = self.session.lock() {
-            if let Some(mut connection) = session.take() {
-                connection.quit();
-            }
-        }
+        // QUIT waits for a reply and must not block error handling or shutdown.
+        let _ = self.socket().shutdown(Shutdown::Both);
     }
 }
 
@@ -504,18 +550,26 @@ impl FtpSyncProvider {
             secure,
             remote_path,
             timeout: Duration::from_secs(12),
+            control: SyncControl::default(),
             session: Mutex::new(None),
         }
     }
 
+    pub(crate) fn with_control(mut self, control: SyncControl) -> Self {
+        self.control = control;
+        self
+    }
+
     fn take_session(&self) -> Result<FtpConnection, CliplyError> {
+        self.control.check()?;
         if let Ok(mut session) = self.session.lock() {
             if let Some(mut connection) = session.take() {
                 // NOOP verifies the cached connection is still alive.
                 if connection.noop().is_ok() {
                     return Ok(connection);
                 }
-                connection.quit();
+                drop(connection);
+                self.control.check()?;
             }
         }
 
@@ -533,32 +587,78 @@ impl FtpSyncProvider {
             .socket_addr()
             .map_err(|error| CliplyError::Sync(format!("FTP 地址解析失败：{error}")))?;
 
-        if self.secure {
+        let socket = connect_ftp_socket(address, self.timeout, &self.control)
+            .map_err(|error| CliplyError::Sync(format!("FTP 连接失败：{error}")))?;
+        let timeout = self.timeout;
+        let passive_control = self.control.clone();
+        let passive = move |address| {
+            connect_ftp_socket(address, timeout, &passive_control)
+                .map_err(suppaftp::FtpError::ConnectionError)
+        };
+        let stream = if self.secure {
             let connector = TlsConnector::new()
                 .map(NativeTlsConnector::from)
                 .map_err(|error| CliplyError::Sync(format!("FTPS 初始化失败：{error}")))?;
-            let stream = NativeTlsFtpStream::connect_timeout(address, self.timeout)
-                .map_err(|error| CliplyError::Sync(format!("FTPS 连接失败：{error}")))?
-                .into_secure(connector, &self.host)
-                .map_err(|error| CliplyError::Sync(format!("FTPS 握手失败：{error}")))?;
-            let mut connection = FtpConnection::Secure(stream);
-            connection.login(&self.username, &self.password)?;
-            return Ok(connection);
-        }
-
-        let stream = FtpStream::connect_timeout(address, self.timeout)
-            .map_err(|error| CliplyError::Sync(format!("FTP 连接失败：{error}")))?;
-        let mut connection = FtpConnection::Plain(stream);
+            FtpStreamKind::Secure(
+                NativeTlsFtpStream::connect_with_stream(socket)
+                    .map_err(|error| CliplyError::Sync(format!("FTPS 连接失败：{error}")))?
+                    .passive_stream_builder(passive)
+                    .into_secure(connector, &self.host)
+                    .map_err(|error| CliplyError::Sync(format!("FTPS 握手失败：{error}")))?,
+            )
+        } else {
+            FtpStreamKind::Plain(
+                FtpStream::connect_with_stream(socket)
+                    .map_err(|error| CliplyError::Sync(format!("FTP 连接失败：{error}")))?
+                    .passive_stream_builder(passive),
+            )
+        };
+        let mut connection = FtpConnection {
+            stream,
+            control: self.control.clone(),
+            timeout,
+        };
         connection.login(&self.username, &self.password)?;
         Ok(connection)
     }
 
     fn socket_addr(&self) -> Result<SocketAddr, std::io::Error> {
-        let address = format!("{}:{}", self.host.trim(), self.port);
-        address
-            .to_socket_addrs()?
-            .next()
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no address found"))
+        if let Ok(ip) = self.host.trim().parse::<std::net::IpAddr>() {
+            return Ok(SocketAddr::new(ip, self.port));
+        }
+        // OS DNS resolution has no socket deadline. Bound our wait, and check
+        // cancellation while the resolver finishes on its own worker.
+        let host = self.host.trim().to_string();
+        let port = self.port;
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("cliply-ftp-dns".into())
+            .spawn(move || {
+                let result = (host.as_str(), port)
+                    .to_socket_addrs()
+                    .and_then(|mut addresses| {
+                        addresses.next().ok_or_else(|| {
+                            std::io::Error::new(std::io::ErrorKind::NotFound, "no address found")
+                        })
+                    });
+                let _ = sender.send(result);
+            })?;
+        let deadline = std::time::Instant::now() + self.control.io_timeout(self.timeout)?;
+        loop {
+            self.control.io_timeout(self.timeout)?;
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "FTP 地址解析超时",
+                ));
+            }
+            match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
+                Ok(result) => return result,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return Err(std::io::Error::other("FTP 地址解析任务失败")),
+            }
+        }
     }
 
     fn connect_with_path(
@@ -638,13 +738,14 @@ impl FtpSyncProvider {
 impl SyncStorageProvider for FtpSyncProvider {
     fn list(&self, path: &str) -> Result<Vec<SyncStorageEntry>, CliplyError> {
         let (mut connection, remote_path) = self.connect_with_path(path)?;
-        let original_directory = connection.pwd().ok();
+        let original_directory = ftp_path_probe(connection.pwd())?;
         let names = match connection.nlst(Some(&remote_path)) {
             Ok(names) => names,
-            Err(_) => {
+            Err(error) if ftp_response_is_unavailable(&error) => {
                 self.store_session(connection);
                 return Ok(Vec::new());
             }
+            Err(error) => return Err(CliplyError::Sync(format!("FTP 列表读取失败：{error}"))),
         };
 
         let mut entries = Vec::new();
@@ -665,14 +766,14 @@ impl SyncStorageProvider for FtpSyncProvider {
                 format!("{}/{}", path.trim_matches('/'), name)
             };
             let remote_child = self.resolve(&child_path)?;
-            let is_dir = connection.cwd(&remote_child).is_ok();
+            let is_dir = ftp_path_probe(connection.cwd(&remote_child))?.is_some();
             if is_dir {
-                connection.restore_working_dir(original_directory.as_deref());
+                connection.restore_working_dir(original_directory.as_deref())?;
             }
             let size_bytes = if is_dir {
                 0
             } else {
-                connection.size(&remote_child).unwrap_or(0) as u64
+                ftp_path_probe(connection.size(&remote_child))?.unwrap_or(0) as u64
             };
             entries.push(SyncStorageEntry {
                 path: child_path.replace('\\', "/"),
@@ -711,12 +812,16 @@ impl SyncStorageProvider for FtpSyncProvider {
     fn delete(&self, path: &str) -> Result<(), CliplyError> {
         let (mut connection, remote_path) = self.connect_with_path(path)?;
         if connection.is_dir(&remote_path)? {
-            let _ = connection.rmdir(&remote_path);
+            connection
+                .rmdir(&remote_path)
+                .map_err(|error| CliplyError::Sync(error.to_string()))?;
             self.store_session(connection);
             return Ok(());
         }
-        if connection.file_exists(&remote_path) {
-            let _ = connection.rm(&remote_path);
+        if connection.file_exists(&remote_path)? {
+            connection
+                .rm(&remote_path)
+                .map_err(|error| CliplyError::Sync(error.to_string()))?;
         }
         self.store_session(connection);
         Ok(())
@@ -731,25 +836,55 @@ impl SyncStorageProvider for FtpSyncProvider {
 }
 
 impl FtpConnection {
+    fn socket(&self) -> &TcpStream {
+        match &self.stream {
+            FtpStreamKind::Plain(stream) => stream.get_ref(),
+            FtpStreamKind::Secure(stream) => stream.get_ref(),
+        }
+    }
+
+    fn before_command(&self) -> Result<(), suppaftp::FtpError> {
+        let timeout = self
+            .control
+            .io_timeout(self.timeout)
+            .map_err(suppaftp::FtpError::ConnectionError)?;
+        set_ftp_socket_timeouts(self.socket(), timeout).map_err(suppaftp::FtpError::ConnectionError)
+    }
+
     fn login(&mut self, username: &str, password: &str) -> Result<(), CliplyError> {
-        match self {
-            Self::Plain(stream) => stream.login(username, password),
-            Self::Secure(stream) => stream.login(username, password),
+        self.before_command()
+            .map_err(|error| CliplyError::Sync(error.to_string()))?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.login(username, password),
+            FtpStreamKind::Secure(stream) => stream.login(username, password),
         }
         .map_err(|error| CliplyError::Sync(format!("FTP 登录失败：{error}")))
     }
 
     fn nlst(&mut self, path: Option<&str>) -> Result<Vec<String>, suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.nlst(path),
-            Self::Secure(stream) => stream.nlst(path),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.nlst(path),
+            FtpStreamKind::Secure(stream) => stream.nlst(path),
         }
     }
 
     fn retr_as_buffer(&mut self, path: &str) -> Result<Cursor<Vec<u8>>, suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.retr_as_buffer(path),
-            Self::Secure(stream) => stream.retr_as_buffer(path),
+        self.before_command()?;
+        let control = &self.control;
+        let read = |reader: &mut dyn Read| {
+            let mut bytes = Vec::new();
+            CancellableReader {
+                inner: reader,
+                control,
+            }
+            .read_to_end(&mut bytes)
+            .map_err(suppaftp::FtpError::ConnectionError)?;
+            Ok(Cursor::new(bytes))
+        };
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.retr(path, read),
+            FtpStreamKind::Secure(stream) => stream.retr(path, read),
         }
     }
 
@@ -758,103 +893,140 @@ impl FtpConnection {
         path: &str,
         data: &mut Cursor<&[u8]>,
     ) -> Result<u64, suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.put_file(path, data),
-            Self::Secure(stream) => stream.put_file(path, data),
+        self.before_command()?;
+        let mut reader = CancellableReader {
+            inner: data,
+            control: &self.control,
+        };
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.put_file(path, &mut reader),
+            FtpStreamKind::Secure(stream) => stream.put_file(path, &mut reader),
         }
     }
 
     fn mkdir(&mut self, path: &str) -> Result<(), CliplyError> {
-        match self {
-            Self::Plain(stream) => stream.mkdir(path),
-            Self::Secure(stream) => stream.mkdir(path),
+        self.before_command()
+            .map_err(|error| CliplyError::Sync(error.to_string()))?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.mkdir(path),
+            FtpStreamKind::Secure(stream) => stream.mkdir(path),
         }
-        .or_else(|_| Ok(()))
+        .map_err(|error| CliplyError::Sync(format!("FTP 创建目录失败：{error}")))
     }
 
     fn cwd(&mut self, path: &str) -> Result<(), suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.cwd(path),
-            Self::Secure(stream) => stream.cwd(path),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.cwd(path),
+            FtpStreamKind::Secure(stream) => stream.cwd(path),
         }
     }
 
     fn cdup(&mut self) -> Result<(), suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.cdup(),
-            Self::Secure(stream) => stream.cdup(),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.cdup(),
+            FtpStreamKind::Secure(stream) => stream.cdup(),
         }
     }
 
     fn pwd(&mut self) -> Result<String, suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.pwd(),
-            Self::Secure(stream) => stream.pwd(),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.pwd(),
+            FtpStreamKind::Secure(stream) => stream.pwd(),
         }
     }
 
-    fn restore_working_dir(&mut self, path: Option<&str>) {
-        if let Some(path) = path {
-            let _ = self.cwd(path);
+    fn restore_working_dir(&mut self, path: Option<&str>) -> Result<(), CliplyError> {
+        let result = if let Some(path) = path {
+            self.cwd(path)
         } else {
-            let _ = self.cdup();
-        }
+            self.cdup()
+        };
+        result.map_err(|error| CliplyError::Sync(error.to_string()))
     }
 
     fn size(&mut self, path: &str) -> Result<usize, suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.size(path),
-            Self::Secure(stream) => stream.size(path),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.size(path),
+            FtpStreamKind::Secure(stream) => stream.size(path),
         }
     }
 
     fn rm(&mut self, path: &str) -> Result<(), suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.rm(path),
-            Self::Secure(stream) => stream.rm(path),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.rm(path),
+            FtpStreamKind::Secure(stream) => stream.rm(path),
         }
     }
 
     fn rmdir(&mut self, path: &str) -> Result<(), suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.rmdir(path),
-            Self::Secure(stream) => stream.rmdir(path),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.rmdir(path),
+            FtpStreamKind::Secure(stream) => stream.rmdir(path),
         }
     }
 
     fn exists(&mut self, path: &str) -> Result<bool, CliplyError> {
-        if self.file_exists(path) {
+        if self.file_exists(path)? {
             return Ok(true);
         }
         self.is_dir(path)
     }
 
-    fn file_exists(&mut self, path: &str) -> bool {
-        self.size(path).is_ok()
+    fn file_exists(&mut self, path: &str) -> Result<bool, CliplyError> {
+        Ok(ftp_path_probe(self.size(path))?.is_some())
     }
 
     fn is_dir(&mut self, path: &str) -> Result<bool, CliplyError> {
-        let original_directory = self.pwd().ok();
-        if self.cwd(path).is_ok() {
-            self.restore_working_dir(original_directory.as_deref());
+        let original_directory = ftp_path_probe(self.pwd())?;
+        if ftp_path_probe(self.cwd(path))?.is_some() {
+            self.restore_working_dir(original_directory.as_deref())?;
             return Ok(true);
         }
         Ok(false)
     }
 
     fn noop(&mut self) -> Result<(), suppaftp::FtpError> {
-        match self {
-            Self::Plain(stream) => stream.noop(),
-            Self::Secure(stream) => stream.noop(),
+        self.before_command()?;
+        match &mut self.stream {
+            FtpStreamKind::Plain(stream) => stream.noop(),
+            FtpStreamKind::Secure(stream) => stream.noop(),
         }
     }
+}
 
-    fn quit(&mut self) {
-        let _ = match self {
-            Self::Plain(stream) => stream.quit(),
-            Self::Secure(stream) => stream.quit(),
-        };
+fn set_ftp_socket_timeouts(socket: &TcpStream, timeout: Duration) -> std::io::Result<()> {
+    socket.set_read_timeout(Some(timeout))?;
+    socket.set_write_timeout(Some(timeout))
+}
+
+fn ftp_response_is_unavailable(error: &suppaftp::FtpError) -> bool {
+    matches!(error, suppaftp::FtpError::UnexpectedResponse(response)
+        if matches!(response.status as u32, 500 | 501 | 502 | 504 | 550))
+}
+
+fn ftp_path_probe<T>(result: Result<T, suppaftp::FtpError>) -> Result<Option<T>, CliplyError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if ftp_response_is_unavailable(&error) => Ok(None),
+        Err(error) => Err(CliplyError::Sync(format!("FTP 请求失败：{error}"))),
     }
+}
+
+fn connect_ftp_socket(
+    address: SocketAddr,
+    timeout: Duration,
+    control: &SyncControl,
+) -> std::io::Result<TcpStream> {
+    let socket = TcpStream::connect_timeout(&address, control.io_timeout(timeout)?)?;
+    // This must precede FTP's greeting read and any TLS negotiation.
+    set_ftp_socket_timeouts(&socket, control.io_timeout(timeout)?)?;
+    Ok(socket)
 }
 
 fn push_safe_path_part(parts: &mut Vec<String>, part: &str) -> Result<(), CliplyError> {
@@ -900,7 +1072,6 @@ fn extract_webdav_hrefs(xml: &str) -> Vec<String> {
         };
         let close = open + close_offset;
         let tag = lower[open + 1..close]
-            .trim()
             .split_whitespace()
             .next()
             .unwrap_or("");
@@ -938,12 +1109,48 @@ fn normalize_ftp_remote_root(path: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "ftp_deadline_tests.rs"]
+mod ftp_deadline_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{
         extract_webdav_hrefs, FtpSyncProvider, LocalFolderSyncProvider, SyncProviderConfig,
-        SyncStorageProvider, WebdavSyncProvider,
+        SyncStorageProvider, WebdavSyncProvider, WEBDAV_TIMEOUT,
     };
     use std::fs;
+    use std::time::Duration;
+
+    #[test]
+    fn webdav_provider_reuses_a_single_agent_with_unchanged_timeouts() {
+        let provider = WebdavSyncProvider::new(
+            "https://dav.example.com/remote".to_string(),
+            "user".to_string(),
+            "secret".to_string(),
+            "/cliply".to_string(),
+        );
+
+        // 同一个 provider 的所有请求走同一个 Agent（连接池随之复用）。
+        let first: *const ureq::Agent = provider.agent();
+        let second: *const ureq::Agent = provider.agent();
+        assert_eq!(first, second, "Agent 必须是同一个实例");
+
+        // 15s 超时语义保持不变。
+        assert_eq!(WEBDAV_TIMEOUT, Duration::from_secs(15));
+
+        // 机械判据：AgentBuilder 只应出现在构造路径里一次（只看生产代码，
+        // 本测试自身的字符串不算）。
+        let source = include_str!("sync_storage_provider.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("source is never empty");
+        assert_eq!(
+            production.matches("AgentBuilder::new()").count(),
+            1,
+            "AgentBuilder 只应在构造 Agent 的地方出现一次，不能在每个请求里重建"
+        );
+    }
 
     #[test]
     fn local_folder_provider_roundtrips_data() {

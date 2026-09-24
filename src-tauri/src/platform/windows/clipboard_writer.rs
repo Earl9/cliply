@@ -17,7 +17,11 @@ use super::clipboard_listener;
 
 const CF_UNICODETEXT: u32 = 13;
 const CF_DIB: u32 = 8;
+const CF_HDROP: u32 = 15;
 const BI_RGB: u32 = 0;
+/// Size of the DROPFILES header that precedes the double-null-terminated wide
+/// path list inside a CF_HDROP payload.
+const DROPFILES_HEADER_BYTES: usize = 20;
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -31,7 +35,7 @@ pub fn write_payload(
     clipboard_listener::suppress_clipboard_events_for(Duration::from_millis(700));
 
     if let Some(image_path) = payload.image_path {
-        return write_image_file(&image_path, owner_window);
+        return write_image_file(&image_path, payload.image_file_fallback, owner_window);
     }
 
     let text = payload
@@ -55,9 +59,7 @@ fn write_unicode_text(value: &str, owner_window: Option<isize>) -> Result<(), Cl
         unsafe {
             GlobalFree(handle);
         }
-        return Err(CliplyError::PlatformUnavailable(
-            "failed to empty clipboard".into(),
-        ));
+        return Err(CliplyError::PlatformUnavailable("无法清空剪贴板".into()));
     }
 
     let set_handle = unsafe { SetClipboardData(CF_UNICODETEXT, handle as HANDLE) };
@@ -66,41 +68,82 @@ fn write_unicode_text(value: &str, owner_window: Option<isize>) -> Result<(), Cl
             GlobalFree(handle);
         }
         return Err(CliplyError::PlatformUnavailable(
-            "failed to set clipboard text".into(),
+            "无法写入剪贴板文本".into(),
         ));
     }
 
     Ok(())
 }
 
-fn write_image_file(image_path: &str, owner_window: Option<isize>) -> Result<(), CliplyError> {
+fn write_image_file(
+    image_path: &str,
+    include_file_fallback: bool,
+    owner_window: Option<isize>,
+) -> Result<(), CliplyError> {
     let image = image::open(Path::new(image_path))
         .map_err(|error| CliplyError::StorageUnavailable(error.to_string()))?;
     let dib = image_to_dib(&image)?;
-    let handle = allocate_clipboard_bytes(dib.as_ptr(), dib.len())?;
     let _clipboard = ClipboardGuard::open_with_retry(owner_window)?;
 
     let emptied = unsafe { EmptyClipboard() } != 0;
     if !emptied {
-        unsafe {
-            GlobalFree(handle);
-        }
-        return Err(CliplyError::PlatformUnavailable(
-            "failed to empty clipboard".into(),
-        ));
+        return Err(CliplyError::PlatformUnavailable("无法清空剪贴板".into()));
     }
 
-    let set_handle = unsafe { SetClipboardData(CF_DIB, handle as HANDLE) };
+    set_clipboard_format(CF_DIB, &dib)?;
+
+    if include_file_fallback {
+        // The DIB is already on the clipboard, so the file formats are
+        // best-effort extras: image-aware apps keep using the bitmap while
+        // terminals and CLIs pick the path text or the file itself.
+        let _ = set_clipboard_format(CF_HDROP, &build_hdrop_bytes(image_path));
+        let _ = set_clipboard_format(CF_UNICODETEXT, &utf16le_bytes(image_path));
+    }
+
+    Ok(())
+}
+
+fn set_clipboard_format(format: u32, bytes: &[u8]) -> Result<(), CliplyError> {
+    let handle = allocate_clipboard_bytes(bytes.as_ptr(), bytes.len())?;
+
+    let set_handle = unsafe { SetClipboardData(format, handle as HANDLE) };
     if set_handle.is_null() {
         unsafe {
             GlobalFree(handle);
         }
         return Err(CliplyError::PlatformUnavailable(
-            "failed to set clipboard image".into(),
+            "无法写入剪贴板数据".into(),
         ));
     }
 
     Ok(())
+}
+
+/// Builds a CF_HDROP payload holding a single file. Layout: DROPFILES header
+/// (pFiles offset, POINT pt, BOOL fNC, BOOL fWide) followed by the wide path
+/// and a double null terminator.
+fn build_hdrop_bytes(path: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(DROPFILES_HEADER_BYTES + (path.len() + 2) * 2);
+    bytes.extend_from_slice(&(DROPFILES_HEADER_BYTES as u32).to_le_bytes());
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&0i32.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    for unit in path.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes
+}
+
+/// UTF-16LE bytes for CF_UNICODETEXT, null-terminated.
+fn utf16le_bytes(value: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((value.len() + 1) * 2);
+    for unit in value.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    bytes
 }
 
 fn image_to_dib(image: &DynamicImage) -> Result<Vec<u8>, CliplyError> {
@@ -150,7 +193,7 @@ fn allocate_clipboard_bytes(source: *const u8, byte_len: usize) -> Result<HGLOBA
     let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, byte_len) };
     if handle.is_null() {
         return Err(CliplyError::PlatformUnavailable(
-            "failed to allocate clipboard memory".into(),
+            "无法分配剪贴板内存".into(),
         ));
     }
 
@@ -160,7 +203,7 @@ fn allocate_clipboard_bytes(source: *const u8, byte_len: usize) -> Result<HGLOBA
             GlobalFree(handle);
         }
         return Err(CliplyError::PlatformUnavailable(
-            "failed to lock clipboard memory".into(),
+            "无法锁定剪贴板内存".into(),
         ));
     }
 

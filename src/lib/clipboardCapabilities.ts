@@ -19,7 +19,8 @@ export function canRunClipboardAction(kind: ClipboardActionKind, item: Clipboard
   }
 
   if (kind === "pastePlain") {
-    return item.type !== "image" && hasTextFallback(item);
+    // Image items paste their file path as plain text.
+    return item.type === "image" || hasTextFallback(item);
   }
 
   if (item.type === "image") {

@@ -1,11 +1,12 @@
 use crate::error::CliplyError;
 use crate::logger;
+use crate::services::sync_control::{SyncCancellation, SyncControl};
 use crate::services::{
     database_service, sync_blob_service, sync_package_service, sync_queue_service,
     sync_secret_service, sync_service,
     sync_storage_provider::{
-        FtpSyncProvider, LocalFolderSyncProvider, SyncProviderConfig, SyncStorageProvider,
-        WebdavSyncProvider,
+        ControlledProvider, FtpSyncProvider, LocalFolderSyncProvider, SyncProviderConfig,
+        SyncStorageProvider, WebdavSyncProvider,
     },
 };
 use rusqlite::{params, Connection, OptionalExtension};
@@ -99,14 +100,14 @@ struct RemoteSyncManifest {
 }
 
 pub fn get_remote_sync_status(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let provider = get_provider_config_from_connection(&connection)?;
     let mut manifest_exists = get_bool_sync_state_value(&connection, MANIFEST_EXISTS_KEY)?;
     let mut snapshot_count = get_usize_sync_state_value(&connection, SNAPSHOT_COUNT_KEY)?;
     let mut current_error = None;
 
     if let SyncProviderConfig::LocalFolder { .. } = provider {
-        match provider_from_config(&provider).and_then(|provider_impl| {
+        match provider_from_config(&provider, &SyncControl::default()).and_then(|provider_impl| {
             let manifest_exists = provider_impl.exists(MANIFEST_PATH)?;
             let snapshot_count = list_snapshot_paths(provider_impl.as_ref())?.len();
             Ok((manifest_exists, snapshot_count))
@@ -147,7 +148,7 @@ pub fn set_remote_sync_provider(
         ));
     }
 
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let config = merge_saved_provider_password(&connection, config)?;
     validate_provider_config(&config)?;
     set_json_state_value(&connection, CONFIG_KEY, &config)?;
@@ -180,7 +181,7 @@ pub fn update_auto_sync_config(
         ));
     }
 
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let interval_minutes = normalize_auto_sync_interval(interval_minutes);
     set_sync_state_value(
         &connection,
@@ -198,7 +199,7 @@ pub fn update_auto_sync_config(
 
 pub fn clear_auto_sync_password(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyError> {
     sync_secret_service::clear_sync_password(app)?;
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     set_sync_state_value(
         &connection,
         sync_queue_service::AUTO_SYNC_ENABLED_KEY,
@@ -228,14 +229,14 @@ pub fn export_to_remote_sync_folder(
     app: &AppHandle,
     password: String,
 ) -> Result<RemoteSyncResult, CliplyError> {
-    export_remote_snapshot(app, &password)
+    export_remote_snapshot(app, &password, &SyncControl::default())
 }
 
 pub fn import_from_remote_sync_folder(
     app: &AppHandle,
     password: String,
 ) -> Result<RemoteSyncResult, CliplyError> {
-    import_remote_snapshots(app, &password, false)
+    import_remote_snapshots(app, &password, false, &SyncControl::default())
 }
 
 pub fn sync_with_remote_now(
@@ -243,11 +244,14 @@ pub fn sync_with_remote_now(
     password: Option<String>,
 ) -> Result<RemoteSyncResult, CliplyError> {
     let password = resolve_sync_password(app, password)?;
-    sync_with_remote(app, &password, false, false)
+    sync_with_remote(app, &password, false, false, &SyncControl::default())
 }
 
-pub fn run_auto_sync_cycle(app: &AppHandle) -> Result<Option<RemoteSyncResult>, CliplyError> {
-    let connection = database_service::connect(app)?;
+pub(crate) fn run_auto_sync_cycle(
+    app: &AppHandle,
+    cancellation: SyncCancellation,
+) -> Result<Option<RemoteSyncResult>, CliplyError> {
+    let connection = database_service::acquire(app)?;
     if !get_bool_sync_state_value(&connection, sync_queue_service::AUTO_SYNC_ENABLED_KEY)? {
         return Ok(None);
     }
@@ -272,9 +276,9 @@ pub fn run_auto_sync_cycle(app: &AppHandle) -> Result<Option<RemoteSyncResult>, 
     set_sync_state_value(&connection, LAST_AUTO_ATTEMPT_AT_KEY, &attempted_at)?;
     set_sync_state_value(&connection, LAST_STATUS_KEY, "syncing")?;
 
-    match sync_with_remote(app, &password, true, false) {
+    match sync_with_remote(app, &password, true, false, &SyncControl::new(cancellation)) {
         Ok(result) => {
-            let connection = database_service::connect(app)?;
+            let connection = database_service::acquire(app)?;
             set_sync_state_value(&connection, LAST_AUTO_SYNC_AT_KEY, &result.synced_at)?;
             Ok(Some(result))
         }
@@ -290,9 +294,11 @@ fn sync_with_remote(
     password: &str,
     only_new_snapshots: bool,
     force_export: bool,
+    control: &SyncControl,
 ) -> Result<RemoteSyncResult, CliplyError> {
-    let import_result = import_remote_snapshots(app, password, only_new_snapshots)?;
-    let connection = database_service::connect(app)?;
+    control.check()?;
+    let import_result = import_remote_snapshots(app, password, only_new_snapshots, control)?;
+    let connection = database_service::acquire(app)?;
     let queue_status = sync_queue_service::load_sync_queue_status(&connection)?;
     let should_export = force_export
         || queue_status.pending_change_count() > 0
@@ -303,7 +309,7 @@ fn sync_with_remote(
         return Ok(import_result);
     }
 
-    let export_result = export_remote_snapshot(app, password)?;
+    let export_result = export_remote_snapshot(app, password, control)?;
     Ok(RemoteSyncResult {
         exported_count: export_result.exported_count,
         imported_count: import_result.imported_count,
@@ -319,10 +325,11 @@ fn sync_with_remote(
 fn export_remote_snapshot(
     app: &AppHandle,
     password: &str,
+    control: &SyncControl,
 ) -> Result<RemoteSyncResult, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let provider_config = get_provider_config_from_connection(&connection)?;
-    let provider = provider_from_config(&provider_config)?;
+    let provider = provider_from_config(&provider_config, control)?;
     ensure_remote_layout(provider.as_ref())?;
 
     let device_id = sync_service::current_device_id(&connection)?;
@@ -387,52 +394,72 @@ fn import_remote_snapshots(
     app: &AppHandle,
     password: &str,
     only_new_snapshots: bool,
+    control: &SyncControl,
 ) -> Result<RemoteSyncResult, CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     let provider_config = get_provider_config_from_connection(&connection)?;
-    let provider = provider_from_config(&provider_config)?;
+    let provider = provider_from_config(&provider_config, control)?;
     ensure_remote_layout(provider.as_ref())?;
 
     let snapshot_paths = list_snapshot_paths(provider.as_ref())?;
-    let imported_snapshots = if only_new_snapshots {
-        get_imported_snapshots(&connection)?
-    } else {
-        BTreeSet::new()
-    };
-    let mut imported_count = 0;
-    let mut updated_count = 0;
-    let mut skipped_count = 0;
-    let mut deleted_count = 0;
-    let mut conflicted_count = 0;
-
-    for snapshot_path in &snapshot_paths {
-        if imported_snapshots.contains(snapshot_path) {
-            continue;
-        }
-
-        let bytes = provider.read(snapshot_path)?;
-        let result = sync_package_service::import_sync_package_bytes(app, &bytes, password)?;
-        record_imported_snapshot(&connection, snapshot_path)?;
-        imported_count += result.imported_count;
-        updated_count += result.updated_count;
-        skipped_count += result.skipped_count;
-        deleted_count += result.deleted_count;
-        conflicted_count += result.conflicted_count;
-        let _ = download_missing_image_blobs(app, provider.as_ref(), &connection, password)?;
-    }
+    let result = import_snapshot_batch(
+        &connection,
+        &snapshot_paths,
+        only_new_snapshots,
+        control,
+        |path| {
+            let bytes = provider.read(path)?;
+            sync_package_service::import_sync_package_bytes(app, &bytes, password)
+        },
+        || download_missing_image_blobs(app, provider.as_ref(), &connection, password),
+    )?;
 
     let synced_at = current_timestamp()?;
     set_remote_success(&connection, &synced_at, snapshot_paths.len())?;
     Ok(RemoteSyncResult {
         exported_count: 0,
-        imported_count,
-        updated_count,
-        skipped_count,
-        deleted_count,
-        conflicted_count,
+        imported_count: result.imported_count,
+        updated_count: result.updated_count,
+        skipped_count: result.skipped_count,
+        deleted_count: result.deleted_count,
+        conflicted_count: result.conflicted_count,
         snapshot_count: snapshot_paths.len(),
         synced_at,
     })
+}
+
+fn import_snapshot_batch(
+    connection: &Connection,
+    snapshot_paths: &[String],
+    only_new: bool,
+    control: &SyncControl,
+    mut import: impl FnMut(&str) -> Result<sync_package_service::SyncImportResult, CliplyError>,
+    recover_blobs: impl FnOnce() -> Result<usize, CliplyError>,
+) -> Result<sync_package_service::SyncImportResult, CliplyError> {
+    let imported = if only_new {
+        get_imported_snapshots(connection)?
+    } else {
+        BTreeSet::new()
+    };
+    let mut totals = sync_package_service::SyncImportResult::default();
+    for path in snapshot_paths {
+        control.check()?;
+        if imported.contains(path) {
+            continue;
+        }
+        let result = import(path)?;
+        record_imported_snapshot(connection, path)?;
+        totals.imported_count += result.imported_count;
+        totals.updated_count += result.updated_count;
+        totals.skipped_count += result.skipped_count;
+        totals.deleted_count += result.deleted_count;
+        totals.conflicted_count += result.conflicted_count;
+    }
+    // Always recover files, including when all snapshots were imported on a
+    // previous cycle whose download phase failed.
+    control.check()?;
+    recover_blobs()?;
+    Ok(totals)
 }
 
 fn ensure_remote_layout(provider: &dyn SyncStorageProvider) -> Result<(), CliplyError> {
@@ -761,7 +788,7 @@ fn auto_sync_is_due(connection: &Connection, interval_minutes: u64) -> Result<bo
 }
 
 fn record_remote_sync_error(app: &AppHandle, error: &CliplyError) -> Result<(), CliplyError> {
-    let connection = database_service::connect(app)?;
+    let connection = database_service::acquire(app)?;
     set_sync_state_value(&connection, LAST_STATUS_KEY, "error")?;
     set_sync_state_value(&connection, LAST_ERROR_KEY, &error.to_string())?;
     Ok(())
@@ -903,23 +930,22 @@ fn get_cached_provider_config(
 
 fn provider_from_config(
     config: &SyncProviderConfig,
+    control: &SyncControl,
 ) -> Result<Box<dyn SyncStorageProvider>, CliplyError> {
     validate_provider_config(config)?;
-    match config {
-        SyncProviderConfig::LocalFolder { path } => {
-            Ok(Box::new(LocalFolderSyncProvider::new(path)))
-        }
+    let inner: Box<dyn SyncStorageProvider> = match config {
+        SyncProviderConfig::LocalFolder { path } => Box::new(LocalFolderSyncProvider::new(path)),
         SyncProviderConfig::Webdav {
             url,
             username,
             password,
             remote_path,
-        } => Ok(Box::new(WebdavSyncProvider::new(
+        } => Box::new(WebdavSyncProvider::new(
             url.clone(),
             username.clone(),
             password.clone(),
             remote_path.clone(),
-        ))),
+        )),
         SyncProviderConfig::Ftp {
             host,
             port,
@@ -927,16 +953,23 @@ fn provider_from_config(
             password,
             secure,
             remote_path,
-        } => Ok(Box::new(FtpSyncProvider::new(
-            host.clone(),
-            *port,
-            username.clone(),
-            password.clone(),
-            *secure,
-            remote_path.clone(),
-        ))),
-        _ => Err(CliplyError::Sync("当前同步方式尚未实现".to_string())),
-    }
+        } => Box::new(
+            FtpSyncProvider::new(
+                host.clone(),
+                *port,
+                username.clone(),
+                password.clone(),
+                *secure,
+                remote_path.clone(),
+            )
+            .with_control(control.clone()),
+        ),
+        _ => return Err(CliplyError::Sync("当前同步方式尚未实现".to_string())),
+    };
+    Ok(Box::new(ControlledProvider {
+        inner,
+        control: control.clone(),
+    }))
 }
 
 fn validate_provider_config(config: &SyncProviderConfig) -> Result<(), CliplyError> {
@@ -1278,5 +1311,45 @@ mod tests {
             | SyncProviderConfig::Ftp { password, .. } => Some(password.as_str()),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn failed_blob_download_retries_without_reimporting_a_snapshot() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)",
+            )
+            .unwrap();
+        let imports = Cell::new(0);
+        let downloads = Cell::new(0);
+        let import = |_: &str| {
+            imports.set(imports.get() + 1);
+            Ok(sync_package_service::SyncImportResult {
+                imported_count: 1,
+                ..Default::default()
+            })
+        };
+        let paths = vec!["snapshot".to_string()];
+        let control = SyncControl::default();
+        let first = import_snapshot_batch(&connection, &paths, true, &control, import, || {
+            downloads.set(downloads.get() + 1);
+            Err(CliplyError::Sync("temporary network failure".into()))
+        });
+        assert!(first.is_err());
+        let second = import_snapshot_batch(&connection, &paths, true, &control, import, || {
+            downloads.set(downloads.get() + 1);
+            Ok(1)
+        })
+        .unwrap();
+        assert_eq!(imports.get(), 1);
+        assert_eq!(downloads.get(), 2);
+        assert_eq!(second.imported_count, 0);
     }
 }

@@ -21,7 +21,7 @@ pub fn simulate_ctrl_v() -> Result<(), CliplyError> {
     };
     if sent != inputs.len() as u32 {
         return Err(CliplyError::PlatformUnavailable(
-            "failed to send Ctrl+V input".into(),
+            "无法发送 Ctrl+V 粘贴按键".into(),
         ));
     }
 

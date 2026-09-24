@@ -27,9 +27,32 @@ npm run build
 Run backend checks:
 
 ```powershell
-cargo check --manifest-path .\src-tauri\Cargo.toml
-cargo test --manifest-path .\src-tauri\Cargo.toml
+npm run typecheck
+npm test
+cargo fmt --manifest-path .\src-tauri\Cargo.toml -- --check
+cargo clippy --manifest-path .\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path .\src-tauri\Cargo.toml --locked
 ```
+
+`npm run lint` is a compatibility alias for the TypeScript check; ESLint is not
+configured. CI runs TypeScript, frontend tests, Rust formatting and strict Clippy.
+
+Check the installer without installing or uninstalling the application:
+
+```powershell
+npm --prefix apps/cliply-installer ci
+npm --prefix apps/cliply-installer run build
+$env:CLIPLY_INSTALLER_TEST_MANIFEST = '1'
+node scripts/prepare-installer-test-payload.mjs
+cargo fmt --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml -- --check
+cargo clippy --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
+cargo test --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --locked
+Remove-Item Env:\CLIPLY_INSTALLER_TEST_MANIFEST
+```
+
+The fixture script fills missing embedded payloads for compilation only and
+preserves existing payload files. Release packaging must use the normal build
+scripts to embed the real application executable.
 
 ## Pull Request Guidelines
 
@@ -52,7 +75,7 @@ Update release checklist
 
 ## Stability Phase Rules
 
-During `v0.4.0-beta.1` stabilization:
+During `v0.4.1-beta` stabilization:
 
 - Do not add new product features unless explicitly approved.
 - Prefer tests and fixes over refactors.

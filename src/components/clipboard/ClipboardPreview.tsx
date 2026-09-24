@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Code2, FileText, Image as ImageIcon, Link2 } from "lucide-react";
 import type { ClipboardItem, ClipboardItemType } from "@/lib/clipboardTypes";
+import { getCodePreview } from "@/lib/codePreview";
 
 type ClipboardPreviewProps = {
   item: ClipboardItem;
@@ -32,21 +33,28 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
 
   const content = (() => {
     if (item.type === "code") {
-      const code = item.fullText ?? item.previewText;
+      const { lines, truncated } = getCodePreview(item.fullText ?? item.previewText);
 
       return (
-        <pre className="cliply-code-surface cliply-code-font cliply-scrollbar max-h-[320px] overflow-auto py-3.5 text-[12.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
-          <code>
-            {code.split("\n").map((line, index) => (
-              <span key={`${line}-${index}`} className="block">
-                <span className="mr-4 inline-block w-11 select-none border-r border-[color:var(--cliply-border-soft)] pr-3 text-right tabular-nums text-[color:var(--cliply-faint)]">
-                  {index + 1}
+        <div>
+          <pre className="cliply-code-surface cliply-code-font cliply-scrollbar max-h-[320px] overflow-auto py-3.5 text-[12.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
+            <code>
+              {lines.map((line, index) => (
+                <span key={index} className="block">
+                  <span className="mr-4 inline-block w-11 select-none border-r border-[color:var(--cliply-border-soft)] pr-3 text-right tabular-nums text-[color:var(--cliply-faint)]">
+                    {index + 1}
+                  </span>
+                  <span>{line || " "}</span>
                 </span>
-                <span>{line || " "}</span>
-              </span>
-            ))}
-          </code>
-        </pre>
+              ))}
+            </code>
+          </pre>
+          {truncated && (
+            <p className="px-4 py-2 text-[12px] text-[color:var(--cliply-muted)]">
+              仅预览部分代码，复制或粘贴可获取完整内容。
+            </p>
+          )}
+        </div>
       );
     }
 
@@ -96,7 +104,7 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
     }
 
     return (
-      <p className="cliply-scrollbar max-h-[280px] min-h-28 overflow-auto whitespace-pre-wrap px-5 py-4 text-[13.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
+      <p className="cliply-scrollbar max-h-[280px] min-h-28 overflow-auto whitespace-pre-wrap break-words px-5 py-4 text-[13.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
         {item.fullText ?? item.previewText}
       </p>
     );

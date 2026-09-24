@@ -2,12 +2,11 @@ import { Code2, FileText, Image, Link2, Pin } from "lucide-react";
 import { memo, type MouseEvent, type ReactNode } from "react";
 import { clsx } from "clsx";
 import type { ClipboardItem, ClipboardItemType } from "@/lib/clipboardTypes";
-import { formatRelativeTime } from "@/lib/formatTime";
+import { formatFullCopiedTime } from "@/lib/formatTime";
 
 type ClipboardListItemProps = {
   item: ClipboardItem;
   selected?: boolean;
-  relativeTimeNow: number;
   position: number;
   setSize: number;
   virtualOffset: number;
@@ -53,7 +52,6 @@ function splitUrl(value: string) {
 function ClipboardListItemComponent({
   item,
   selected,
-  relativeTimeNow,
   position,
   setSize,
   virtualOffset,
@@ -89,7 +87,9 @@ function ClipboardListItemComponent({
         }
       }}
       className={clsx(
-        "cliply-row group relative my-1 grid h-[68px] cursor-default grid-cols-[28px_minmax(0,1fr)_26px] items-center gap-3 rounded-[7px] border border-transparent px-3 text-left",
+        // 两列（图标 + 内容）：图钉不再占列，改为右上角的绝对定位元素，这样内容列
+        // 一直通到卡片右内边缘，meta 行末尾的时间才能真正贴到最右侧。
+        "cliply-row group relative my-1 grid h-[68px] cursor-default grid-cols-[28px_minmax(0,1fr)] items-center gap-3 rounded-[7px] border border-transparent px-3 text-left",
         "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--cliply-accent)]",
         selected
           ? "cliply-row-selected"
@@ -110,7 +110,7 @@ function ClipboardListItemComponent({
       <span className="min-w-0">
         <span
           className={clsx(
-            "block truncate font-normal leading-[18px] text-[color:var(--cliply-text)]",
+            "block truncate pr-7 font-normal leading-[18px] text-[color:var(--cliply-text)]",
             item.type === "code"
               ? "cliply-code-font text-[12.5px]"
               : "text-[13px]",
@@ -118,10 +118,11 @@ function ClipboardListItemComponent({
         >
           {renderPreview(item)}
         </span>
-        <span className="cliply-caption mt-1.5 flex min-w-0 items-center gap-1.5 text-[10.5px] leading-4 text-[color:var(--cliply-faint)]">
-          <span className="truncate">{item.sourceApp}</span>
-          <span aria-hidden="true">·</span>
-          <span className="shrink-0">{formatRelativeTime(item.copiedAt, relativeTimeNow)}</span>
+        <span className="cliply-caption mt-1.5 flex min-w-0 items-center gap-2 text-[10.5px] leading-4 text-[color:var(--cliply-faint)]">
+          {/* 来源名占剩余空间（过长只截断自己），时间贴卡片右内边缘：来源名长短不影响
+              时间位置，等宽数字 + tabular-nums 让所有行的时间串右边缘对齐。 */}
+          <span className="min-w-0 flex-1 truncate">{item.sourceApp}</span>
+          <span className="shrink-0 tabular-nums">{formatFullCopiedTime(item.copiedAt)}</span>
         </span>
       </span>
       <button
@@ -138,7 +139,7 @@ function ClipboardListItemComponent({
         }}
         data-pinned={item.isPinned ? "true" : "false"}
         className={clsx(
-          "cliply-pin-button cliply-interactive grid size-6 shrink-0 place-items-center rounded-[5px]",
+          "cliply-pin-button cliply-interactive absolute right-3 top-2 grid size-6 place-items-center rounded-[5px]",
           item.isPinned
             ? "text-[color:var(--cliply-accent)] opacity-100"
             : "text-[color:var(--cliply-muted)] opacity-0 hover:bg-[color:var(--cliply-muted-bg)] focus-visible:opacity-100 group-hover:opacity-70",

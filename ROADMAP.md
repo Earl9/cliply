@@ -1,9 +1,9 @@
 # Roadmap
 
 This roadmap is intentionally conservative while Cliply is preparing for
-`v0.4.0-beta.1`.
+`v0.4.1-beta`.
 
-## Current Focus: v0.4.0-beta.1 Stabilization
+## Current Focus: v0.4.1-beta Stabilization
 
 - Complete manual installer matrix testing.
 - Complete real WebDAV, FTP, and FTPS testing.

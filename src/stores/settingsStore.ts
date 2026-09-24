@@ -11,6 +11,7 @@ export type CliplySettings = {
   startMinimized: boolean;
   focusSearchOnOpen: boolean;
   closeAfterPaste: boolean;
+  imagePasteFileFallback: boolean;
   ignoreDuplicate: boolean;
   saveImages: boolean;
   saveHtml: boolean;
@@ -60,6 +61,7 @@ export const defaultSettingsState: CliplySettings = {
   startMinimized: false,
   focusSearchOnOpen: true,
   closeAfterPaste: true,
+  imagePasteFileFallback: true,
   ignoreDuplicate: true,
   saveImages: true,
   saveHtml: true,

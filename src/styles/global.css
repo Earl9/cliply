@@ -461,11 +461,16 @@ button {
 .cliply-detail-pane {
   width: 100%;
   min-width: 0;
+  /* Without an explicit column, the implicit auto track sizes to the
+     min-content of items, so a long single-line title stretches the whole
+     pane wider than the window. */
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   background: var(--cliply-surface);
 }
 
 .cliply-list-pane {
+  grid-template-columns: minmax(0, 1fr);
   border-right-color: var(--cliply-border-soft);
   background: var(--cliply-surface-subtle);
 }

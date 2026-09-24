@@ -21,25 +21,43 @@ pub fn browse_install_dir(current_dir: String) -> Result<Option<String>, String>
 }
 
 #[tauri::command]
-pub fn run_install(
+pub async fn run_install(
     app: tauri::AppHandle,
     options: InstallOptions,
 ) -> Result<InstallOutcome, String> {
-    installer::install(options, |event| {
-        let _ = app.emit("installer-progress", event);
+    tauri::async_runtime::spawn_blocking(move || {
+        installer::append_install_log(&format!(
+            "=== 开始安装 Cliply {} ===",
+            env!("CARGO_PKG_VERSION")
+        ));
+        installer::install(options, |event| {
+            installer::append_install_log(&format!("安装 {}%｜{}", event.progress, event.step));
+            let _ = app.emit("installer-progress", event);
+        })
+        .map_err(|error| installer::record_failure("安装", &error))
     })
-    .map_err(|error| error.to_string())
+    .await
+    .map_err(|error| format!("安装任务执行失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn run_uninstall(
+pub async fn run_uninstall(
     app: tauri::AppHandle,
     options: UninstallOptions,
 ) -> Result<UninstallOutcome, String> {
-    installer::uninstall(options, |event| {
-        let _ = app.emit("installer-progress", event);
+    tauri::async_runtime::spawn_blocking(move || {
+        installer::append_install_log(&format!(
+            "=== 开始卸载 Cliply {} ===",
+            env!("CARGO_PKG_VERSION")
+        ));
+        installer::uninstall(options, |event| {
+            installer::append_install_log(&format!("卸载 {}%｜{}", event.progress, event.step));
+            let _ = app.emit("installer-progress", event);
+        })
+        .map_err(|error| installer::record_failure("卸载", &error))
     })
-    .map_err(|error| error.to_string())
+    .await
+    .map_err(|error| format!("卸载任务执行失败：{error}"))?
 }
 
 #[tauri::command]

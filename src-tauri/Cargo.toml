@@ -53,3 +53,10 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+
+[profile.release]
+# 发布产物：开启 LTO 并单 codegen 单元以缩小体积、提升运行性能。
+# 说明：未启用 panic="abort"（会改变 catch_unwind/Drop 语义，需另行评估）。
+codegen-units = 1
+lto = "fat"
+strip = "symbols"

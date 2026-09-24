@@ -23,7 +23,7 @@ pub struct SyncCleanupResult {
 }
 
 pub fn run_sync_cleanup(app: &AppHandle) -> Result<SyncCleanupResult, CliplyError> {
-    let mut connection = database_service::connect(app)?;
+    let mut connection = database_service::acquire(app)?;
     let cutoff = cleanup_cutoff_timestamp()?;
     cleanup_sync_data_at(&mut connection, &cutoff)
 }

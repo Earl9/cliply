@@ -25,3 +25,6 @@ LangString webview2Downloading ${LANG_SIMPCHINESE} "正在下载 WebView2 安装
 LangString webview2InstallError ${LANG_SIMPCHINESE} "WebView2 Runtime 安装失败，错误代码：$1"
 LangString webview2InstallSuccess ${LANG_SIMPCHINESE} "WebView2 Runtime 已安装"
 LangString deleteAppData ${LANG_SIMPCHINESE} "同时删除剪贴板历史记录和应用设置"
+LangString cliplyPreparingInstallDir ${LANG_SIMPCHINESE} "正在准备 Cliply 安装目录…"
+LangString cliplyAppStillRunning ${LANG_SIMPCHINESE} "Cliply 仍在运行，安装无法继续。$\n$\n请从系统托盘退出 Cliply，或在任务管理器中结束 ${MAINBINARYNAME}.exe 后重试。"
+LangString cliplyInstallDirNotWritable ${LANG_SIMPCHINESE} "无法写入安装目录：$INSTDIR$\n$\n请以管理员身份运行安装程序，或选择具有写入权限的其他目录。"

@@ -88,7 +88,7 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .text(MENU_OPEN, "打开 Cliply")
         .separator()
         .text(MENU_TOGGLE_MONITORING, monitoring_label)
-        .text(MENU_CLEAR_HISTORY, "清空历史记录")
+        .text(MENU_CLEAR_HISTORY, "清空未固定记录")
         .text(MENU_SETTINGS, "设置")
         .text(MENU_ABOUT, "关于 Cliply")
         .separator()
@@ -98,9 +98,9 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn tray_tooltip(app: &AppHandle) -> String {
     if settings_service::is_monitoring_paused(app) {
-        "Cliply - 监听已暂停".to_string()
+        "Cliply · 监听已暂停".to_string()
     } else {
-        "Cliply - 剪贴板监听中".to_string()
+        "Cliply · 剪贴板监听中".to_string()
     }
 }
 
