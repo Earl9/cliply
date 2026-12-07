@@ -21,27 +21,11 @@ Cliply 是一个面向 Windows 的本地优先剪贴板管理器。它让剪贴�
 
 ## 截图
 
-以下截图为原生 CPUI 离屏渲染，使用示例数据。
+快速粘贴小窗的实际窗口截图，使用示例数据。
 
-### 快速粘贴
-
-![Cliply 快速粘贴面板](docs/assets/screenshots/cpui-quick.png)
-
-### 快速粘贴 · 深色模式
-
-![Cliply 深色模式](docs/assets/screenshots/cpui-quick-dark.png)
-
-### 历史管理
-
-![Cliply 历史管理窗口](docs/assets/screenshots/cpui-manager.png)
-
-### 设置
-
-![Cliply 设置](docs/assets/screenshots/cpui-settings.png)
-
-### 安装器
-
-![Cliply 原生安装器](docs/assets/screenshots/cpui-installer.png)
+| 浅色 | 深色 |
+| --- | --- |
+| <img src="docs/assets/screenshots/cpui-quick.png" width="380" alt="Cliply 浅色快速粘贴小窗"> | <img src="docs/assets/screenshots/cpui-quick-dark.png" width="380" alt="Cliply 深色快速粘贴小窗"> |
 
 ## 功能特性
 

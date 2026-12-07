@@ -26,27 +26,11 @@ shortcuts and local history are preserved when upgrading.
 
 ## Screenshots
 
-These are native CPUI offscreen renders with sample data.
+Native quick paste windows with sample data.
 
-### Quick Paste
-
-![Cliply quick paste panel](docs/assets/screenshots/cpui-quick.png)
-
-### Quick Paste — Dark Mode
-
-![Cliply dark mode](docs/assets/screenshots/cpui-quick-dark.png)
-
-### History Manager
-
-![Cliply history manager](docs/assets/screenshots/cpui-manager.png)
-
-### Settings
-
-![Cliply settings](docs/assets/screenshots/cpui-settings.png)
-
-### Installer
-
-![Cliply native installer](docs/assets/screenshots/cpui-installer.png)
+| Light | Dark |
+| --- | --- |
+| <img src="docs/assets/screenshots/cpui-quick.png" width="380" alt="Cliply quick paste panel in light mode"> | <img src="docs/assets/screenshots/cpui-quick-dark.png" width="380" alt="Cliply quick paste panel in dark mode"> |
 
 ## Features
 
