@@ -1,11 +1,11 @@
 use crate::logger;
+use crate::runtime::AppContext;
 use crate::services::database_service;
 use rusqlite::{params, OptionalExtension};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::AppHandle;
 
 #[derive(Default)]
 pub(crate) struct DebugDatabaseDiagnostics {
@@ -16,7 +16,7 @@ pub(crate) struct DebugDatabaseDiagnostics {
 }
 
 pub(crate) fn read_database_diagnostics(
-    app: &AppHandle,
+    app: &AppContext,
 ) -> Result<DebugDatabaseDiagnostics, String> {
     let connection = database_service::acquire(app).map_err(|error| error.to_string())?;
     let history_count = connection

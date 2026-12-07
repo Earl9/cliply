@@ -16,6 +16,7 @@ import type {
   ClipboardItem,
 } from "@/lib/clipboardTypes";
 import { getCliplyDebugInfo } from "@/lib/debugInfo";
+import { trackEventListeners } from "@/lib/eventListeners";
 import { clampIndex } from "@/lib/keyboard";
 import {
   getCliplySettings,
@@ -25,9 +26,10 @@ import {
 import type { CliplySettings } from "@/stores/settingsStore";
 import { defaultSettingsState } from "@/stores/settingsStore";
 import { useClipboardList } from "@/stores/useClipboardList";
+import { type ClipboardSortOrder } from "@/lib/clipboardOrder";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const actionLabels: Record<ClipboardActionKind, string> = {
   paste: "已粘贴",
@@ -52,11 +54,17 @@ const storeErrorLabels: Record<StoreErrorKind, string> = {
 };
 
 function isEditableShortcutTarget(target: EventTarget | null) {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
-  );
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return true;
+  let element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  if (element instanceof HTMLElement && element.isContentEditable) return true;
+  // 兼容未实现 isContentEditable 的宿主，也覆盖可编辑区域中的 SVG/子节点。
+  while (element) {
+    const editable = element.getAttribute("contenteditable")?.toLowerCase();
+    if (editable === "" || editable === "true" || editable === "plaintext-only") return true;
+    if (editable === "false") return false;
+    element = element.parentElement;
+  }
+  return false;
 }
 
 function hasSelectedPageText() {
@@ -64,9 +72,20 @@ function hasSelectedPageText() {
   return Boolean(selection && !selection.isCollapsed && selection.toString().length > 0);
 }
 
-export function useClipboardStore() {
+export function useClipboardStore({ order = "pinned", loadDetail = true }: { order?: ClipboardSortOrder; loadDetail?: boolean } = {}) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef(selectedId);
+  useLayoutEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
   const [detail, setDetail] = useState<ClipboardItem | null>(null);
+  const [detailRefreshToken, setDetailRefreshToken] = useState(0);
+  const detailGeneration = useRef(0);
+  const invalidateDetail = useCallback(() => {
+    // Invalidate immediately, before effects run: an old promise can settle
+    // in the same event turn as the backend's change notification.
+    detailGeneration.current += 1;
+    setDetail(null);
+    setDetailRefreshToken((token) => token + 1);
+  }, []);
   const [actionStatus, setActionStatus] = useState<ClipboardActionStatus>(null);
   const [settings, setSettingsState] = useState<CliplySettings>(defaultSettingsState);
   // C2：详情读取失败只影响详情面板，不再借用列表错误状态。
@@ -102,7 +121,7 @@ export function useClipboardStore() {
   const {
     allItems, visibleItems, query, setQuery, filter, setFilter, loading, listErrorMessage,
     refreshAll, upsertItem, patchPinnedItem, beginRemoval, commitRemoval, rollbackRemoval,
-  } = useClipboardList(settings.maxHistoryItems);
+  } = useClipboardList(order === "recent" ? Math.min(settings.maxHistoryItems, 100) : settings.maxHistoryItems, order);
 
   // 选中项失效时回落到第一条——列表内容变化的唯一收敛点。
   useEffect(() => {
@@ -124,31 +143,15 @@ export function useClipboardStore() {
       return;
     }
 
-    let unlisteners: Array<() => void> = [];
-    let cancelled = false;
-
-    Promise.all([
+    const registrations = [
       listen("clipboard-items-changed", () => {
         refreshAll();
+        invalidateDetail();
       }),
       listen<ClipboardItemDto>("clipboard-item-upserted", (event) => {
         const updatedItem = dtoToClipboardItem(event.payload);
         if (!upsertItem(updatedItem)) return;
-        setDetail((item) => {
-          if (item?.id !== updatedItem.id) {
-            return item;
-          }
-
-          return {
-            ...item,
-            ...updatedItem,
-            fullText: item.fullText,
-            imageUrl: item.imageUrl,
-            imageWidth: item.imageWidth,
-            imageHeight: item.imageHeight,
-            formats: item.formats,
-          };
-        });
+        if (updatedItem.id === selectedIdRef.current) invalidateDetail();
         setSelectedId((currentSelectedId) => currentSelectedId ?? updatedItem.id);
       }),
       listen<CliplySettings>("cliply-settings-changed", (event) => {
@@ -162,54 +165,39 @@ export function useClipboardStore() {
           tone: "error",
         });
       }),
-    ])
-      .then((cleanup) => {
-        if (cancelled) {
-          cleanup.forEach((unlisten) => unlisten());
-          return;
-        }
-
-        unlisteners = cleanup;
-      })
-      .catch(() => {
-        // C5：注册失败过去被静默吞掉，界面会表现为「剪贴板不再自动刷新」。
-        if (!cancelled) {
-          setActionStatus({
-            label: "无法监听剪贴板更新",
-            itemTitle: "列表可能不会自动刷新",
-            at: Date.now(),
-            tone: "error",
-          });
-        }
+    ];
+    return trackEventListeners(registrations, () => {
+      setActionStatus({
+        label: "无法监听剪贴板更新",
+        itemTitle: "列表可能不会自动刷新",
+        at: Date.now(),
+        tone: "error",
       });
-
-    return () => {
-      cancelled = true;
-      unlisteners.forEach((unlisten) => unlisten());
-    };
-  }, [refreshAll, upsertItem]);
+    });
+  }, [refreshAll, upsertItem, invalidateDetail]);
 
   useEffect(() => {
-    // C1：切换选中项时立刻丢弃上一条记录的详情，避免请求飞行期间显示串条内容。
-    setDetail((current) => (current && current.id !== selectedId ? null : current));
+    // Refreshing the same ID must discard stale content too.
+    setDetail(null);
     setDetailErrorMessage(null);
 
-    if (!selectedId) {
+    if (!selectedId || !loadDetail) {
       setDetail(null);
       return;
     }
 
     let cancelled = false;
+    const generation = detailGeneration.current;
 
     getClipboardItemDetail(selectedId)
       .then((item) => {
-        if (!cancelled) {
+        if (!cancelled && generation === detailGeneration.current) {
           setDetail(item);
           setDetailErrorMessage(null);
         }
       })
       .catch((error) => {
-        if (!cancelled) {
+        if (!cancelled && generation === detailGeneration.current) {
           setDetail(null);
           // C2：详情错误只影响详情面板，不再污染列表错误（那会整块替换历史列表）。
           setDetailErrorMessage(
@@ -221,7 +209,7 @@ export function useClipboardStore() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId]);
+  }, [selectedId, detailRefreshToken, loadDetail]);
 
   useEffect(() => {
     if (!actionStatus) {
@@ -235,24 +223,35 @@ export function useClipboardStore() {
     return () => window.clearTimeout(timeout);
   }, [actionStatus]);
 
-  const counts = useMemo(
-    () => ({
+  const counts = useMemo(() => {
+    let text = 0;
+    let link = 0;
+    let image = 0;
+    let code = 0;
+    let pinned = 0;
+    for (const item of allItems) {
+      if (item.type === "text") text += 1;
+      else if (item.type === "link") link += 1;
+      else if (item.type === "image") image += 1;
+      else if (item.type === "code") code += 1;
+      if (item.isPinned) pinned += 1;
+    }
+    return {
       all: allItems.length,
-      text: allItems.filter((item) => item.type === "text").length,
-      link: allItems.filter((item) => item.type === "link").length,
-      image: allItems.filter((item) => item.type === "image").length,
-      code: allItems.filter((item) => item.type === "code").length,
-      pinned: allItems.filter((item) => item.isPinned).length,
-    }),
-    [allItems],
-  );
+      text,
+      link,
+      image,
+      code,
+      pinned,
+    };
+  }, [allItems]);
 
   // C1：详情必须与当前选中项一致才可使用，否则回落到列表中的对应条目。
   const selectedItem = useMemo(() => {
     const fromList =
       visibleItems.find((item) => item.id === selectedId) ?? visibleItems[0] ?? null;
 
-    if (detail && selectedId && detail.id === selectedId) {
+    if (detail && selectedId && fromList?.id === selectedId && detail.id === selectedId) {
       return detail;
     }
 
@@ -262,6 +261,14 @@ export function useClipboardStore() {
   const selectItem = useCallback((id: string) => {
     setSelectedId(id);
   }, []);
+
+  const resetQuickView = useCallback(() => {
+    setQuery("");
+    setFilter("all");
+    setSelectedId(null);
+    refreshAll();
+    setActionStatus(null);
+  }, [refreshAll, setQuery, setFilter]);
 
   const patchPinnedState = useCallback(
     (id: string, updatedItem: ClipboardItem | null) => {
@@ -497,7 +504,9 @@ export function useClipboardStore() {
       const isCopyShortcut = event.key.toLowerCase() === "c" && (event.ctrlKey || event.metaKey);
 
       if (
-        (isCopyShortcut && (isEditableTarget || hasSelectedPageText())) ||
+        event.isComposing || event.keyCode === 229 || event.defaultPrevented ||
+        isEditableTarget ||
+        (isCopyShortcut && hasSelectedPageText()) ||
         dialogs.settings ||
         dialogs.about ||
         dialogs.clearHistory
@@ -621,7 +630,7 @@ export function useClipboardStore() {
       const message = error instanceof Error ? error.message : storeErrorLabels.settings;
       setSettingsState(previousSettings);
       setMonitoringErrorMessage(message || "无法保存设置，请检查本地文件权限");
-      throw new Error(message || storeErrorLabels.settings);
+      throw new Error(message || storeErrorLabels.settings, { cause: error });
     }
   }, [settings]);
 
@@ -667,6 +676,7 @@ export function useClipboardStore() {
     settings,
     dialogs,
     setQuery,
+    resetQuickView,
     setFilter,
     selectItem,
     moveSelection,

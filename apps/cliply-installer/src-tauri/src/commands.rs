@@ -25,6 +25,7 @@ pub async fn run_install(
     app: tauri::AppHandle,
     options: InstallOptions,
 ) -> Result<InstallOutcome, String> {
+    installer::normalize_install_dir(&options.install_dir).map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         installer::append_install_log(&format!(
             "=== 开始安装 Cliply {} ===",
@@ -45,6 +46,7 @@ pub async fn run_uninstall(
     app: tauri::AppHandle,
     options: UninstallOptions,
 ) -> Result<UninstallOutcome, String> {
+    installer::normalize_install_dir(&options.install_dir).map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         installer::append_install_log(&format!(
             "=== 开始卸载 Cliply {} ===",

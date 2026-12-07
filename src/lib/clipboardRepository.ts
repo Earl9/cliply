@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import type { ClipboardFilter, ClipboardItem, ClipboardItemType } from "@/lib/clipboardTypes";
 import { loadDevelopmentMockItems } from "@/lib/devMockData";
+import { sortClipboardItems, type ClipboardSortOrder } from "@/lib/clipboardOrder";
 
 export type ClipboardItemDto = {
   id: string;
@@ -41,15 +42,24 @@ type ListClipboardItemsOptions = {
   query: string;
   filter: ClipboardFilter;
   limit?: number;
+  order?: ClipboardSortOrder;
 };
 
 export async function listClipboardItems({
   query,
   filter,
   limit,
+  order = "pinned",
 }: ListClipboardItemsOptions): Promise<ClipboardItem[]> {
   if (!isTauri()) {
-    return listMockClipboardItems({ query, filter });
+    return sortClipboardItems(await listMockClipboardItems({ query, filter }), order).slice(0, limit ?? 1000);
+  }
+
+  if (order === "recent") {
+    const items = await invoke<ClipboardItemDto[]>("list_quick_clipboard_items", {
+      query: query || null, pinnedOnly: filter === "pinned", limit: limit ?? 1000,
+    });
+    return items.map(dtoToClipboardItem);
   }
 
   const itemType = filter !== "all" && filter !== "pinned" ? filter : null;

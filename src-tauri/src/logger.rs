@@ -1,10 +1,10 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
-use tauri::{AppHandle, Manager};
 use time::OffsetDateTime;
 
 const LOG_FILE_NAME: &str = "cliply.log";
@@ -67,23 +67,20 @@ fn level_enabled(level: LogLevel) -> bool {
 }
 
 /// app data 目录只解析/创建一次，之后的每条日志都直接复用。
-fn cached_log_dir(app: &AppHandle) -> Result<PathBuf, CliplyError> {
+fn cached_log_dir(app: &AppContext) -> Result<PathBuf, CliplyError> {
     static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
     if let Some(dir) = LOG_DIR.get() {
         return Ok(dir.clone());
     }
 
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| CliplyError::StorageUnavailable(error.to_string()))?;
+    let app_data_dir = app.data_dir().to_path_buf();
     fs::create_dir_all(&app_data_dir)?;
     let _ = LOG_DIR.set(app_data_dir.clone());
     Ok(app_data_dir)
 }
 
-pub fn log_path(app: &AppHandle) -> Result<PathBuf, CliplyError> {
+pub fn log_path(app: &AppContext) -> Result<PathBuf, CliplyError> {
     Ok(cached_log_dir(app)?.join(LOG_FILE_NAME))
 }
 
@@ -109,11 +106,11 @@ fn rotate_if_needed(path: &Path) {
     let _ = fs::rename(path, &rotated);
 }
 
-pub fn info(app: &AppHandle, event: &str, message: impl AsRef<str>) {
+pub fn info(app: &AppContext, event: &str, message: impl AsRef<str>) {
     write(app, LogLevel::Info, event, message.as_ref());
 }
 
-pub fn error(app: &AppHandle, event: &str, error: impl std::fmt::Display) {
+pub fn error(app: &AppContext, event: &str, error: impl std::fmt::Display) {
     write(app, LogLevel::Error, event, &error.to_string());
 }
 
@@ -121,7 +118,7 @@ pub(crate) fn sanitize_diagnostic_message(message: &str) -> String {
     sanitize_message(message)
 }
 
-fn write(app: &AppHandle, level: LogLevel, event: &str, message: &str) {
+fn write(app: &AppContext, level: LogLevel, event: &str, message: &str) {
     // 门限在文件系统之前生效：被挡掉的日志不产生任何 IO。
     if !level_enabled(level) {
         return;

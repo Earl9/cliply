@@ -3,13 +3,12 @@ pub mod diagnostics;
 pub mod settings;
 pub mod sync;
 pub mod update;
-pub mod window;
 
 use crate::logger;
-use tauri::AppHandle;
+use crate::runtime::AppContext;
 
 pub(super) fn command_error(
-    app: &AppHandle,
+    app: &AppContext,
     command: &str,
     error: impl std::fmt::Display,
 ) -> String {
@@ -60,6 +59,9 @@ fn user_friendly_error(command: &str, raw: &str) -> String {
     }
 
     if command.contains("paste") || lower.contains("paste") || lower.contains("foreground") {
+        if raw.contains("原粘贴窗口") {
+            return "未能恢复原粘贴窗口，已停止自动粘贴。内容已复制，请返回目标输入框，使用右键菜单粘贴，或重新唤起 Cliply 后重试。".to_string();
+        }
         return "无法粘贴到目标窗口。已尝试将内容复制到剪贴板。".to_string();
     }
 

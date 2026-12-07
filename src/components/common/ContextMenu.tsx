@@ -32,7 +32,7 @@ type ContextMenuProps = {
   onClose: () => void;
 };
 
-const MENU_WIDTH = 250;
+const MENU_WIDTH = 248;
 const MENU_MARGIN = 10;
 const MENU_GAP = 8;
 
@@ -107,7 +107,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
     >
       <div
         ref={menuRef}
-        className="cliply-menu cliply-scrollbar absolute w-[250px] overflow-auto rounded-[8px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-panel-strong)] py-1 shadow-[var(--cliply-shadow-popover)]"
+        className="cliply-menu cliply-scrollbar absolute w-[248px] overflow-auto rounded-[8px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-panel-strong)] p-1 shadow-[var(--cliply-shadow-popover)]"
         style={{
           left,
           top,
@@ -120,10 +120,10 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
           section.items.length ? (
             <div
               key={section.id}
-              className={clsx(sectionIndex > 0 && "border-t border-[color:var(--cliply-border-soft)] py-1")}
+              className={clsx(sectionIndex > 0 && "mt-1 border-t border-[color:var(--cliply-border-soft)] pt-1")}
             >
               {section.title ? (
-                <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-normal text-[color:var(--cliply-faint)]">
+                <div className="px-2 pb-1 pt-1 text-[10.5px] font-medium text-[color:var(--cliply-muted)]">
                   {section.title}
                 </div>
               ) : null}
@@ -143,7 +143,7 @@ function estimateMenuHeight(sections: ContextMenuSection[]) {
   const itemCount = sections.reduce((count, section) => count + section.items.length, 0);
   const titleCount = sections.filter((section) => section.title && section.items.length).length;
 
-  return 10 + itemCount * 34 + titleCount * 24 + Math.max(0, sectionCount - 1) * 9;
+  return 10 + itemCount * 30 + titleCount * 22 + Math.max(0, sectionCount - 1) * 9;
 }
 
 function ContextMenuButton({
@@ -169,19 +169,23 @@ function ContextMenuButton({
         item.onSelect?.();
       }}
       className={clsx(
-        "grid h-[34px] w-full grid-cols-[22px_minmax(0,1fr)_auto] items-center gap-2 px-2.5 text-left text-[13px] font-medium transition-colors",
+        "grid h-[30px] w-full grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2 rounded-[5px] px-2 text-left text-[12.5px] font-medium transition-colors",
         "disabled:cursor-not-allowed disabled:text-[color:var(--cliply-disabled)]",
         item.danger
-          ? "text-[color:var(--cliply-text)] hover:bg-[color:var(--cliply-danger-soft)] hover:text-[color:var(--cliply-danger)]"
-          : "text-[color:var(--cliply-text)] hover:bg-[color:var(--cliply-muted-bg)]",
+          ? "text-[color:var(--cliply-body-text)] hover:bg-[color:var(--cliply-danger-soft)] hover:text-[color:var(--cliply-danger)]"
+          : "text-[color:var(--cliply-body-text)] hover:bg-[color:var(--cliply-muted-bg)] hover:text-[color:var(--cliply-text)]",
       )}
     >
-      <span className="grid size-6 place-items-center text-[color:var(--cliply-muted)]">
-        {item.checked ? <Check className="size-4" /> : Icon ? <Icon className="size-4" /> : null}
+      <span className="grid size-[18px] place-items-center text-[color:var(--cliply-muted)]">
+        {item.checked ? (
+          <Check className="size-3.5 text-[color:var(--cliply-accent-on-soft)]" strokeWidth={2} />
+        ) : Icon ? (
+          <Icon className="size-3.5" strokeWidth={1.75} />
+        ) : null}
       </span>
       <span className="min-w-0 truncate">{item.label}</span>
       {item.shortcut ? (
-        <span className="rounded-md bg-[color:var(--cliply-muted-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--cliply-faint)]">
+        <span className="cliply-code-font rounded-[4px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-1.5 py-[1px] text-[10px] text-[color:var(--cliply-muted)]">
           {item.shortcut}
         </span>
       ) : null}

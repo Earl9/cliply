@@ -4,10 +4,11 @@
   "version": "0.4.1-beta.14",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 1430",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 1431",
-    "tauri": "tauri"
+    "dev": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "build": "cargo build --manifest-path src-tauri/Cargo.toml --release --locked",
+    "check": "cargo check --manifest-path src-tauri/Cargo.toml --locked",
+    "legacy:dev": "vite --host 127.0.0.1 --port 1430",
+    "legacy:build": "tsc -b && vite build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",

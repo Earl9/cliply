@@ -34,7 +34,7 @@ import {
   type SyncProviderConfig,
 } from "@/lib/settingsRepository";
 import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plugin-dialog";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type SyncBusy = "export" | "import" | "sync" | null;
 
@@ -72,7 +72,9 @@ export function useSyncSettings() {
   const [ftpDraft, setFtpDraft] = useState<FtpProviderConfig>(defaultFtpConfig());
   const [webdavDirty, setWebdavDirty] = useState(false);
   const [ftpDirty, setFtpDirty] = useState(false);
-  const [autoSyncDirty, setAutoSyncDirty] = useState(false);
+  // 仅用于异步刷新合并，不参与渲染；请求返回时读取最新值，避免覆盖在途编辑。
+  const autoSyncDirtyRef = useRef(false);
+  const setAutoSyncDirty = (dirty: boolean) => { autoSyncDirtyRef.current = dirty; };
   const [syncBusy, setSyncBusy] = useState<SyncBusy>(null);
   const [providerBusy, setProviderBusy] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
@@ -87,7 +89,7 @@ export function useSyncSettings() {
   const remoteSyncActionDisabled =
     syncBusy !== null || (!syncPassword.trim() && !remoteSyncStatus.syncPasswordSaved);
 
-  const refreshSyncStatus = async () => {
+  const refreshSyncStatus = useCallback(async () => {
     try {
       const [packageStatus, remoteStatus] = await Promise.all([
         getSyncPackageStatus(),
@@ -95,7 +97,7 @@ export function useSyncSettings() {
       ]);
       setSyncStatus(packageStatus);
       setRemoteSyncStatus((current) =>
-        autoSyncDirty
+        autoSyncDirtyRef.current
           ? {
             ...remoteStatus,
             autoSyncEnabled: current.autoSyncEnabled,
@@ -110,7 +112,7 @@ export function useSyncSettings() {
       setSyncStatus({});
       setSyncError("同步配置读取失败");
     }
-  };
+  }, []);
 
   const applyRemoteSyncResult = (result: RemoteSyncResult) => {
     setRemoteSyncStatus((current) => ({
@@ -145,54 +147,41 @@ export function useSyncSettings() {
     }));
   };
 
-  // C3：effect 依赖全部是标量（provider.type / 配置签名 / dirty 标记），
-  // 状态刷新产生的新对象引用不会再触发草稿重置。
-  const savedWebdavSignature = providerConfigSignature(remoteSyncStatus.savedProviderConfigs.webdav);
-  const savedFtpSignature = providerConfigSignature(remoteSyncStatus.savedProviderConfigs.ftp);
-  const activeWebdavSignature =
-    remoteSyncStatus.provider.type === "webdav"
-      ? providerConfigSignature(remoteSyncStatus.provider)
-      : "";
-  const activeFtpSignature =
-    remoteSyncStatus.provider.type === "ftp" ? providerConfigSignature(remoteSyncStatus.provider) : "";
+  // 使用完整的配置依赖；同内容的新引用不提交草稿更新，脏草稿始终保留。
 
   useEffect(() => {
     setSelectedSyncProviderType(remoteSyncStatus.provider.type);
   }, [remoteSyncStatus.provider.type]);
 
   useEffect(() => {
-    if (webdavDirty) {
-      return;
-    }
-    if (remoteSyncStatus.provider.type === "webdav") {
-      setWebdavDraft(normalizeWebdavConfig(remoteSyncStatus.provider));
-      return;
-    }
-    const saved = remoteSyncStatus.savedProviderConfigs.webdav;
-    if (saved) {
-      setWebdavDraft(normalizeWebdavConfig(saved));
-    }
-  }, [activeWebdavSignature, savedWebdavSignature, webdavDirty]);
+    if (webdavDirty) return;
+    const source = remoteSyncStatus.provider.type === "webdav"
+      ? remoteSyncStatus.provider
+      : remoteSyncStatus.savedProviderConfigs.webdav;
+    if (!source) return;
+    const next = normalizeWebdavConfig(source);
+    setWebdavDraft((current) =>
+      providerConfigSignature(current) === providerConfigSignature(next) && current.password === next.password
+        ? current : next,
+    );
+  }, [remoteSyncStatus.provider, remoteSyncStatus.savedProviderConfigs.webdav, webdavDirty]);
 
   useEffect(() => {
-    if (ftpDirty) {
-      return;
-    }
-    if (remoteSyncStatus.provider.type === "ftp") {
-      setFtpDraft(normalizeFtpConfig(remoteSyncStatus.provider));
-      return;
-    }
-    const saved = remoteSyncStatus.savedProviderConfigs.ftp;
-    if (saved) {
-      setFtpDraft(normalizeFtpConfig(saved));
-    }
-  }, [activeFtpSignature, ftpDirty, savedFtpSignature]);
+    if (ftpDirty) return;
+    const source = remoteSyncStatus.provider.type === "ftp"
+      ? remoteSyncStatus.provider
+      : remoteSyncStatus.savedProviderConfigs.ftp;
+    if (!source) return;
+    const next = normalizeFtpConfig(source);
+    setFtpDraft((current) =>
+      providerConfigSignature(current) === providerConfigSignature(next) && current.password === next.password
+        ? current : next,
+    );
+  }, [remoteSyncStatus.provider, remoteSyncStatus.savedProviderConfigs.ftp, ftpDirty]);
 
   useEffect(() => {
     void refreshSyncStatus();
-    // 打开同步页时刷新一次同步状态；refreshSyncStatus 只做 setState，无需作为依赖。
-    // eslint 未启用。
-  }, []);
+  }, [refreshSyncStatus]);
 
   const handleSyncProviderChange = async (type: SyncProviderConfig["type"]) => {
     setSelectedSyncProviderType(type);

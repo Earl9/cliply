@@ -1,0 +1,496 @@
+[
+  {
+    "name": "t3-code",
+    "label": "默认",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#1B4ED8",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#346BF1",
+      "primaryText": "#FFFFFF"
+    }
+  },
+  {
+    "name": "t3-grove",
+    "label": "Grove 林间",
+    "light": {
+      "windowBg": "#F1F6F3",
+      "cardBg": "#FAFDFB",
+      "mutedBg": "#E9F1EC",
+      "text": "#18211C",
+      "textSecondary": "#526158",
+      "border": "#DCE6E0",
+      "borderStrong": "#C6D5CC",
+      "primary": "#287D5C",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0E1612",
+      "cardBg": "#141E19",
+      "mutedBg": "#1B2822",
+      "text": "#ECF4EF",
+      "textSecondary": "#95A89D",
+      "border": "#22332B",
+      "borderStrong": "#31473D",
+      "primary": "#4AC494",
+      "primaryText": "#0B1913"
+    }
+  },
+  {
+    "name": "t3-ocean",
+    "label": "Ocean 沧海",
+    "light": {
+      "windowBg": "#F1F5FA",
+      "cardBg": "#FCFDFE",
+      "mutedBg": "#E9EFF7",
+      "text": "#181E29",
+      "textSecondary": "#525D70",
+      "border": "#DCE4EE",
+      "borderStrong": "#C6D2E2",
+      "primary": "#2664B4",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0D131D",
+      "cardBg": "#131B28",
+      "mutedBg": "#1A2434",
+      "text": "#EEF3FA",
+      "textSecondary": "#93A2B8",
+      "border": "#212D40",
+      "borderStrong": "#30415C",
+      "primary": "#5B9BF0",
+      "primaryText": "#0A1320"
+    }
+  },
+  {
+    "name": "t3-ember",
+    "label": "Ember 余烬",
+    "light": {
+      "windowBg": "#F5F1ED",
+      "cardBg": "#FEFCFB",
+      "mutedBg": "#EFEAE5",
+      "text": "#211B18",
+      "textSecondary": "#615650",
+      "border": "#E6DFD8",
+      "borderStrong": "#D6CCC3",
+      "primary": "#B85329",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#14100E",
+      "cardBg": "#1B1613",
+      "mutedBg": "#241D1A",
+      "text": "#F5EFEA",
+      "textSecondary": "#A89B93",
+      "border": "#2E2520",
+      "borderStrong": "#40342E",
+      "primary": "#E58257",
+      "primaryText": "#1C0F0A"
+    }
+  },
+  {
+    "name": "t3-iris",
+    "label": "Iris 鸢尾",
+    "light": {
+      "windowBg": "#F4F2F9",
+      "cardBg": "#FDFCFE",
+      "mutedBg": "#ECE9F5",
+      "text": "#1B1824",
+      "textSecondary": "#5B556B",
+      "border": "#E1DDEA",
+      "borderStrong": "#CEC8DE",
+      "primary": "#6846C6",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#110E19",
+      "cardBg": "#171423",
+      "mutedBg": "#201C30",
+      "text": "#F2EFF9",
+      "textSecondary": "#9E96B3",
+      "border": "#29233D",
+      "borderStrong": "#3A3254",
+      "primary": "#9D80F5",
+      "primaryText": "#120D22"
+    }
+  },
+  {
+    "name": "t3-chat",
+    "label": "Rose 绯樱",
+    "light": {
+      "windowBg": "#F7EFF5",
+      "cardBg": "#FFFDFF",
+      "mutedBg": "#F0E5EE",
+      "text": "#241722",
+      "textSecondary": "#685164",
+      "border": "#E8DAE5",
+      "borderStrong": "#D9C3D5",
+      "primary": "#C4256B",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#150F16",
+      "cardBg": "#1D151E",
+      "mutedBg": "#261C27",
+      "text": "#F7EFF6",
+      "textSecondary": "#AC96A9",
+      "border": "#322433",
+      "borderStrong": "#443246",
+      "primary": "#EC5F9C",
+      "primaryText": "#1E0914"
+    }
+  },
+  {
+    "name": "jade-mist",
+    "label": "青瓷",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#2F966D",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#2F966D",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "coral-pulse",
+    "label": "珊瑚红",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#DF5D4C",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#DF5D4C",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "system-blue",
+    "label": "系统蓝",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#2563EB",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#487CEE",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "lake-blue",
+    "label": "深湖蓝",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#3D6FA8",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#5C86B6",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "indigo-spark",
+    "label": "靛蓝",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#4F46E5",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#7972EB",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "purple-default",
+    "label": "罗兰紫",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#7C3AED",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#9B69F1",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "magenta-pop",
+    "label": "洋红",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#BE2677",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#CE5A98",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "rose-violet",
+    "label": "玫红",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#C2466B",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#CC6483",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "coral-orange",
+    "label": "赤橙",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#D25E28",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#D25E28",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "amber-glow",
+    "label": "琥珀金",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#B47812",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#B47812",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "lime-punch",
+    "label": "青柠",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#5B8E23",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#5B8E23",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "mint-green",
+    "label": "薄荷绿",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#1F9668",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#1F9668",
+      "primaryText": "#121316"
+    }
+  },
+  {
+    "name": "teal-fresh",
+    "label": "苍青",
+    "light": {
+      "windowBg": "#FAFAFA",
+      "cardBg": "#FFFFFF",
+      "mutedBg": "#F4F4F5",
+      "text": "#18181B",
+      "textSecondary": "#52525B",
+      "border": "#E4E4E7",
+      "borderStrong": "#D4D4D8",
+      "primary": "#16847E",
+      "primaryText": "#FFFFFF"
+    },
+    "dark": {
+      "windowBg": "#0A0A0B",
+      "cardBg": "#111113",
+      "mutedBg": "#18181B",
+      "text": "#F4F4F5",
+      "textSecondary": "#A1A1AA",
+      "border": "#222225",
+      "borderStrong": "#323237",
+      "primary": "#32938D",
+      "primaryText": "#121316"
+    }
+  }
+]

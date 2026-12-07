@@ -1,18 +1,49 @@
 use crate::models::update::{
     ModernUpdateDownloadProgress, ModernUpdateDownloadRequest, ModernUpdateDownloadResult,
 };
-use crate::{logger, platform};
+use crate::platform;
+use crate::runtime::AppContext;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::path::Path;
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "windows"))]
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 
 const MODERN_INSTALLER_FILE_NAME: &str = "cliply-modern-installer.exe";
+
+// The installer and updater deliberately use the exact same lexical path policy.
+#[path = "../../../apps/cliply-installer/src-tauri/src/install_path.rs"]
+mod install_path;
+pub(crate) use install_path::validate_install_dir;
+
+mod signature;
+use signature::PublisherSignature;
+
+struct InstallerIntegrity {
+    sha256: String,
+    publisher: PublisherSignature,
+}
+
+#[derive(Default)]
+struct DownloadSession {
+    verified: Mutex<HashMap<PathBuf, VerifiedInstaller>>,
+}
+
+struct VerifiedInstaller {
+    file: File,
+    sha256: String,
+    // Prevent ancestor renames/junction substitutions as well as file replacement.
+    _directories: Vec<File>,
+}
+
+fn download_session() -> &'static DownloadSession {
+    static SESSION: OnceLock<DownloadSession> = OnceLock::new();
+    SESSION.get_or_init(DownloadSession::default)
+}
 
 pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
@@ -32,18 +63,14 @@ pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
 }
 
 pub(crate) fn download_modern_update_installer_inner(
-    app: &AppHandle,
+    app: &AppContext,
     request: ModernUpdateDownloadRequest,
 ) -> Result<ModernUpdateDownloadResult, String> {
-    let expected_sha256 = normalize_sha256(&request.sha256)?;
+    let integrity = InstallerIntegrity {
+        sha256: normalize_sha256(&request.sha256)?,
+        publisher: PublisherSignature::trusted(&request.signature)?,
+    };
     let file_name = sanitize_installer_file_name(&request.file_name)?;
-    let update_dir = std::env::temp_dir().join("Cliply").join("updates");
-    fs::create_dir_all(&update_dir).map_err(|error| error.to_string())?;
-    let output_path = update_dir.join(file_name);
-    if output_path.exists() {
-        fs::remove_file(&output_path).map_err(|error| error.to_string())?;
-    }
-
     let response = update_download_agent()
         .get(&request.url)
         .call()
@@ -51,69 +78,197 @@ pub(crate) fn download_modern_update_installer_inner(
     let total_bytes = response
         .header("Content-Length")
         .and_then(|value| value.parse::<u64>().ok());
-    let mut reader = response.into_reader();
-    let mut file = File::create(&output_path).map_err(|error| error.to_string())?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    let mut downloaded_bytes = 0u64;
-
-    loop {
-        let bytes_read = reader
-            .read(&mut buffer)
-            .map_err(|error| error.to_string())?;
-        if bytes_read == 0 {
-            break;
-        }
-        file.write_all(&buffer[..bytes_read])
-            .map_err(|error| error.to_string())?;
-        hasher.update(&buffer[..bytes_read]);
-        downloaded_bytes += bytes_read as u64;
-        let _ = app.emit(
-            "modern-update-download-progress",
-            ModernUpdateDownloadProgress {
-                downloaded_bytes,
-                total_bytes,
-            },
-        );
-    }
-    file.flush().map_err(|error| error.to_string())?;
-
-    let actual_sha256 = format!("{:x}", hasher.finalize());
-    if actual_sha256 != expected_sha256 {
-        let _ = fs::remove_file(&output_path);
-        logger::error(
-            app,
-            "update_modern_installer_checksum_failed",
-            format!(
-                "expected_sha256={} actual_sha256={}",
-                sanitize_log_value(&expected_sha256),
-                sanitize_log_value(&actual_sha256)
-            ),
-        );
-        return Err("更新包校验失败".to_string());
-    }
-
-    Ok(ModernUpdateDownloadResult {
-        path: output_path.to_string_lossy().to_string(),
-        sha256: actual_sha256,
-        size_bytes: downloaded_bytes,
-    })
+    download_session().receive(
+        &std::env::temp_dir(),
+        &file_name,
+        integrity,
+        response.into_reader(),
+        total_bytes,
+        |downloaded_bytes| {
+            app.publish(crate::runtime::AppEvent::UpdateDownloadProgress(
+                ModernUpdateDownloadProgress {
+                    downloaded_bytes,
+                    total_bytes,
+                },
+            ));
+        },
+    )
 }
 
-pub(crate) fn is_downloaded_modern_installer_path(path: &Path) -> bool {
-    let update_dir = std::env::temp_dir().join("Cliply").join("updates");
-    let Ok(canonical_path) = path.canonicalize() else {
-        return false;
-    };
-    let Ok(canonical_update_dir) = update_dir.canonicalize() else {
-        return false;
-    };
-    canonical_path.starts_with(canonical_update_dir)
-        && canonical_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .map(|name| name.to_ascii_lowercase().ends_with("-modern-installer.exe"))
-            .unwrap_or(false)
+impl DownloadSession {
+    fn receive(
+        &self,
+        root: &Path,
+        file_name: &str,
+        integrity: InstallerIntegrity,
+        mut reader: impl Read,
+        expected_size: Option<u64>,
+        mut progress: impl FnMut(u64),
+    ) -> Result<ModernUpdateDownloadResult, String> {
+        let expected_sha256 = normalize_sha256(&integrity.sha256)?;
+        let file_name = sanitize_installer_file_name(file_name)?;
+        let root = root.canonicalize().map_err(|error| error.to_string())?;
+        // create_dir + create_new: no overwrite or shared filename between requests.
+        let directory = root.join(format!("cliply-update-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).map_err(|error| error.to_string())?;
+        let path = directory.join(file_name);
+        let result = (|| {
+            let directories = lock_directories(&directory)?;
+            let mut options = OpenOptions::new();
+            options.create_new(true).read(true).write(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(0);
+            }
+            let mut file = options.open(&path).map_err(|error| error.to_string())?;
+            let mut bytes = 0u64;
+            let mut buffer = [0u8; 64 * 1024];
+            loop {
+                let count = reader
+                    .read(&mut buffer)
+                    .map_err(|error| error.to_string())?;
+                if count == 0 {
+                    break;
+                }
+                file.write_all(&buffer[..count])
+                    .map_err(|error| error.to_string())?;
+                bytes += count as u64;
+                progress(bytes);
+            }
+            file.sync_all().map_err(|error| error.to_string())?;
+            if expected_size.is_some_and(|size| size != bytes) {
+                return Err("更新包下载不完整".to_string());
+            }
+            // Close the writer before acquiring READ-only sharing. Any swap in this
+            // transition is detected by hashing the newly locked file, not the stream.
+            drop(file);
+            let mut locked = open_locked_installer(&path)?;
+            verify_checksum(&mut locked, &expected_sha256)?;
+            integrity.publisher.verify(&mut locked)?;
+            let result = ModernUpdateDownloadResult {
+                path: path.to_string_lossy().into_owned(),
+                sha256: expected_sha256.clone(),
+                size_bytes: bytes,
+            };
+            self.verified.lock().map_err(|_| "更新会话不可用")?.insert(
+                path.clone(),
+                VerifiedInstaller {
+                    file: locked,
+                    sha256: expected_sha256,
+                    _directories: directories,
+                },
+            );
+            Ok(result)
+        })();
+        if result.is_err() {
+            // Only our unique file/directory; never recursively clean a shared temp path.
+            let _ = fs::remove_file(&path);
+            let _ = fs::remove_dir(&directory);
+        }
+        result
+    }
+
+    fn launch_with(
+        &self,
+        path: &Path,
+        args: &[String],
+        spawn: impl FnOnce(&Path, &[String]) -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        // Exact session key, not canonicalized caller input or a filename/directory allowlist.
+        validate_install_dir(path.to_str().ok_or("更新安装程序路径无效")?)?;
+        if args.iter().any(|arg| arg.contains('\0')) {
+            return Err("更新安装参数无效".into());
+        }
+        let mut verified = self.verified.lock().map_err(|_| "更新会话不可用")?;
+        let record = verified
+            .get_mut(path)
+            .ok_or("更新安装程序不是本次会话已校验的下载")?;
+        if let Err(error) = verify_checksum(&mut record.file, &record.sha256) {
+            verified.remove(path);
+            return Err(error);
+        }
+        // Retain registration and all locks on launch failure (including UAC cancellation).
+        // Remove only after synchronous confirmation of process creation.
+        spawn(path, args).map_err(|error| error.to_string())?;
+        verified.remove(path);
+        Ok(())
+    }
+}
+
+fn open_locked_installer(path: &Path) -> Result<File, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ only: deny existing/new writers and DELETE/rename handles.
+        options.share_mode(1).custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("更新安装程序不是普通文件".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err("更新安装程序不能是重解析点".to_string());
+        }
+    }
+    Ok(file)
+}
+
+fn lock_directories(directory: &Path) -> Result<Vec<File>, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        let mut locks = Vec::new();
+        // Root first; no mutable ancestor can be exchanged while later locks are acquired.
+        for path in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
+            let file = OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .custom_flags(0x02000000 | 0x00200000)
+                .open(path)
+                .map_err(|error| error.to_string())?;
+            let metadata = file.metadata().map_err(|error| error.to_string())?;
+            if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+                return Err("更新目录不能包含重解析点".to_string());
+            }
+            locks.push(file);
+        }
+        Ok(locks)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = directory;
+        Err("安全更新安装仅支持 Windows".to_string())
+    }
+}
+
+fn verify_checksum(file: &mut File, expected: &str) -> Result<(), String> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    if format!("{:x}", hasher.finalize()) != expected {
+        return Err("更新包校验失败，请重新下载".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn launch_verified_modern_installer(path: &Path, args: &[String]) -> Result<(), String> {
+    // Only publisher-authenticated bytes registered by this process can reach the launcher.
+    download_session().launch_with(path, args, spawn_modern_installer)
 }
 
 fn normalize_sha256(value: &str) -> Result<String, String> {
@@ -168,10 +323,12 @@ pub(crate) fn sanitize_log_value(value: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn spawn_modern_installer(path: &Path, args: &[String]) -> std::io::Result<()> {
+fn spawn_modern_installer(path: &Path, args: &[String]) -> std::io::Result<()> {
     use std::ffi::OsString;
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let operation = wide_null("runas");
@@ -182,29 +339,30 @@ pub(crate) fn spawn_modern_installer(path: &Path, args: &[String]) -> std::io::R
             .collect::<Vec<_>>()
             .join(" "),
     ));
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut() as HWND,
-            operation.as_ptr(),
-            file.as_ptr(),
-            parameters.as_ptr(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    } as isize;
-
-    if result > 32 {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "无法以管理员权限启动安装程序，错误代码：{result}"
-        )))
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: operation.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
+    if info.hProcess.is_null() {
+        return Err(std::io::Error::other("安装器未返回已创建的进程句柄"));
+    }
+    unsafe {
+        CloseHandle(info.hProcess);
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn spawn_modern_installer(path: &Path, args: &[String]) -> std::io::Result<()> {
-    Command::new(path).args(args).spawn().map(|_| ())
+fn spawn_modern_installer(_path: &Path, _args: &[String]) -> std::io::Result<()> {
+    Err(std::io::Error::other("安全更新安装仅支持 Windows"))
 }
 
 #[cfg(target_os = "windows")]
@@ -275,3 +433,6 @@ fn update_download_agent() -> &'static ureq::Agent {
             .build()
     })
 }
+
+#[cfg(test)]
+mod tests;

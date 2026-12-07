@@ -165,4 +165,14 @@ describe("clipboardStore 缺陷回归", () => {
     await waitFor(() => expect(result.current.actionStatus?.tone).toBe("error"));
     expect(result.current.actionStatus?.label).toBe("无法监听剪贴板更新");
   });
+
+  it("个别监听注册失败时，卸载仍会释放其余监听", async () => {
+    beforeEachSetup();
+    const dispose = vi.fn();
+    eventApi.listen.mockResolvedValue(dispose).mockRejectedValueOnce(new Error("listen boom"));
+    const { result, unmount } = renderHook(() => useClipboardStore());
+    await waitFor(() => expect(result.current.actionStatus?.tone).toBe("error"));
+    unmount();
+    expect(dispose).toHaveBeenCalledTimes(3);
+  });
 });

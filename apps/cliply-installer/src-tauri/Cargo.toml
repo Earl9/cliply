@@ -4,26 +4,28 @@ version = "0.4.1-beta.14"
 description = "Modern installer for Cliply"
 authors = ["Cliply"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+winres = "0.1"
 
 [dependencies]
 flate2 = "1"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = [] }
+cpui = { version = "=0.1.4", features = ["png"] }
 thiserror = "2"
-ureq = "2.12"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
   "Win32_System_Com",
   "Win32_System_Memory",
   "Win32_System_Registry",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell",

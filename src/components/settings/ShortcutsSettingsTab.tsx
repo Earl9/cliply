@@ -140,7 +140,7 @@ function ShortcutRecorder({
   };
 
   return (
-    <div className="grid gap-2 text-sm text-[color:var(--cliply-muted)]">
+    <div className="grid gap-2 text-[13px] text-[color:var(--cliply-muted)]">
       <div className="flex items-center justify-between gap-3">
         <span>打开 Cliply</span>
         <span
@@ -161,7 +161,7 @@ function ShortcutRecorder({
         onBlur={onStopCapture}
         onKeyDown={handleKeyDown}
         className={clsx(
-          "flex h-9 items-center justify-between rounded-[5px] border bg-[color:var(--cliply-input-bg)] px-3 text-left text-[13px] font-medium outline-none transition-colors focus-visible:border-[color:var(--cliply-accent)] focus-visible:shadow-[0_0_0_4px_var(--cliply-focus-ring)]",
+          "cliply-interactive flex h-8 items-center justify-between rounded-[6px] border bg-[color:var(--cliply-input-bg)] px-2.5 text-left text-[12.5px] font-medium outline-none transition-[border-color,box-shadow,color] focus-visible:border-[color:var(--cliply-accent)] focus-visible:shadow-[0_0_0_2px_var(--cliply-focus-ring)]",
           capturing
             ? "border-[color:var(--cliply-accent)] text-[color:var(--cliply-accent)]"
             : check?.ok
@@ -174,7 +174,7 @@ function ShortcutRecorder({
         <span className="cliply-code-font truncate">
           {capturing ? "请按新的快捷键组合…" : value || "选择以录制快捷键"}
         </span>
-        <span className="ml-3 shrink-0 text-xs text-[color:var(--cliply-muted)]">
+        <span className="ml-3 shrink-0 text-[11.5px] text-[color:var(--cliply-muted)]">
           {capturing ? "Esc 取消" : "修改快捷键"}
         </span>
       </button>

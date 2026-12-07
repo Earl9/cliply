@@ -1,7 +1,7 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use crate::services::{database_service, sync_package_service};
 use rusqlite::{params, Connection, TransactionBehavior};
-use tauri::AppHandle;
 use time::OffsetDateTime;
 
 const VACUUM_DELETED_ROW_THRESHOLD: usize = 2_000;
@@ -22,7 +22,7 @@ pub struct SyncCleanupResult {
     pub vacuumed: bool,
 }
 
-pub fn run_sync_cleanup(app: &AppHandle) -> Result<SyncCleanupResult, CliplyError> {
+pub fn run_sync_cleanup(app: &AppContext) -> Result<SyncCleanupResult, CliplyError> {
     let mut connection = database_service::acquire(app)?;
     let cutoff = cleanup_cutoff_timestamp()?;
     cleanup_sync_data_at(&mut connection, &cutoff)

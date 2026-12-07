@@ -3,6 +3,7 @@ use crate::logger;
 use crate::models::clipboard_item::{ClipboardItemDetailDto, ClipboardItemDto, ClipboardItemType};
 use crate::models::settings::CliplySettings;
 use crate::platform::{self, ClipboardSnapshot};
+use crate::runtime::AppContext;
 use crate::services::clipboard_query_service::{
     find_existing_item_id, image_dimensions_from_preview, load_formats, load_full_text,
     load_image_path, load_item, load_items, search_items,
@@ -17,12 +18,11 @@ use crate::services::{
     sync_blob_service, sync_service,
 };
 use rusqlite::params;
-use tauri::AppHandle;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub fn list_clipboard_items(
-    app: &AppHandle,
+    app: &AppContext,
     query: Option<String>,
     item_type: Option<String>,
     pinned_only: Option<bool>,
@@ -51,8 +51,29 @@ pub fn list_clipboard_items(
     }
 }
 
+pub fn list_quick_clipboard_items(
+    app: &AppContext,
+    query: Option<String>,
+    pinned_only: bool,
+    limit: i64,
+) -> Result<Vec<ClipboardItemDto>, CliplyError> {
+    let connection = database_service::acquire(app)?;
+    let query = crate::services::search_service::normalize_query(&query.unwrap_or_default());
+    let limit = limit.clamp(1, 100);
+    if query.is_empty() {
+        crate::services::clipboard_query_service::load_recent_items(&connection, pinned_only, limit)
+    } else {
+        crate::services::clipboard_query_service::search_recent_items(
+            &connection,
+            &query,
+            pinned_only,
+            limit,
+        )
+    }
+}
+
 pub fn get_clipboard_item_detail(
-    app: &AppHandle,
+    app: &AppContext,
     id: String,
 ) -> Result<ClipboardItemDetailDto, CliplyError> {
     let connection = database_service::acquire(app)?;
@@ -75,7 +96,7 @@ pub fn get_clipboard_item_detail(
 }
 
 pub fn toggle_pin_clipboard_item(
-    app: &AppHandle,
+    app: &AppContext,
     id: String,
 ) -> Result<ClipboardItemDto, CliplyError> {
     let mut connection = database_service::acquire(app)?;
@@ -90,7 +111,7 @@ pub fn toggle_pin_clipboard_item(
     Ok(item)
 }
 
-pub fn delete_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyError> {
+pub fn delete_clipboard_item(app: &AppContext, id: String) -> Result<(), CliplyError> {
     let mut connection = database_service::acquire(app)?;
     let transaction = connection.transaction()?;
     let now = current_timestamp()?;
@@ -126,7 +147,7 @@ pub fn delete_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyEr
     Ok(())
 }
 
-pub fn clear_clipboard_history(app: &AppHandle, include_pinned: bool) -> Result<(), CliplyError> {
+pub fn clear_clipboard_history(app: &AppContext, include_pinned: bool) -> Result<(), CliplyError> {
     let mut connection = database_service::acquire(app)?;
     let transaction = connection.transaction()?;
     let include_pinned_flag = if include_pinned { 1 } else { 0 };
@@ -184,21 +205,21 @@ pub fn clear_clipboard_history(app: &AppHandle, include_pinned: bool) -> Result<
     Ok(())
 }
 
-pub fn enforce_history_retention(app: &AppHandle) -> Result<RetentionCleanupResult, CliplyError> {
+pub fn enforce_history_retention(app: &AppContext) -> Result<RetentionCleanupResult, CliplyError> {
     let settings = settings_service::get_settings(app)
         .unwrap_or_else(|_| settings_service::default_settings());
     enforce_history_retention_with_settings(app, &settings)
 }
 
 pub fn enforce_history_retention_with_settings(
-    app: &AppHandle,
+    app: &AppContext,
     settings: &CliplySettings,
 ) -> Result<RetentionCleanupResult, CliplyError> {
     let mut connection = database_service::acquire(app)?;
     enforce_history_retention_for_connection(&mut connection, settings)
 }
 
-pub fn ingest_current_clipboard(app: &AppHandle) -> Result<Option<ClipboardItemDto>, CliplyError> {
+pub fn ingest_current_clipboard(app: &AppContext) -> Result<Option<ClipboardItemDto>, CliplyError> {
     if settings_service::is_monitoring_paused(app) {
         return Ok(None);
     }
@@ -212,7 +233,7 @@ pub fn ingest_current_clipboard(app: &AppHandle) -> Result<Option<ClipboardItemD
 }
 
 pub fn ingest_clipboard_snapshot(
-    app: &AppHandle,
+    app: &AppContext,
     snapshot: ClipboardSnapshot,
 ) -> Result<Option<ClipboardItemDto>, CliplyError> {
     let settings = settings_service::get_settings(app)
@@ -297,7 +318,7 @@ pub fn ingest_clipboard_snapshot(
 }
 
 fn ingest_image_snapshot(
-    app: &AppHandle,
+    app: &AppContext,
     snapshot: ClipboardSnapshot,
     settings: &CliplySettings,
 ) -> Result<Option<ClipboardItemDto>, CliplyError> {

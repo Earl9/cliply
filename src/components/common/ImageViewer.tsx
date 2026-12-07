@@ -33,35 +33,33 @@ export function ImageViewer({ item, onClose }: ImageViewerProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] grid grid-cols-[minmax(0,1fr)] grid-rows-[48px_1fr] bg-black/75"
+      className="fixed inset-0 z-[60] grid grid-cols-[minmax(0,1fr)] grid-rows-[48px_1fr] bg-black/82 backdrop-blur-md"
       onPointerDown={onClose}
     >
       <header
         className="flex h-12 items-center justify-between border-b border-white/10 px-3 text-white"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-white/10 text-white">
-            <Maximize2 className="size-4" />
-          </span>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Maximize2 className="size-4 shrink-0 text-white/60" strokeWidth={1.75} />
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold">{item.title}</div>
-            <div className="text-[11px] text-white/62">{imageTitle(item)}</div>
+            <div className="truncate text-[13px] font-medium">{item.title}</div>
+            <div className="text-[11px] tabular-nums text-white/60">{imageTitle(item)}</div>
           </div>
         </div>
         <IconButton
           label="关闭图片"
-          className="size-8 text-white/74 hover:bg-white/12 hover:text-white active:bg-white/16"
+          className="size-7 text-white/74 hover:bg-white/12 hover:text-white active:bg-white/16"
           onClick={onClose}
         >
-          <X className="size-4" />
+          <X className="size-4" strokeWidth={1.75} />
         </IconButton>
       </header>
       <div className="grid min-h-0 place-items-center p-4" onPointerDown={(event) => event.stopPropagation()}>
         <img
           src={imageUrl}
           alt={item.imageAlt ?? item.title}
-          className="max-h-full max-w-full rounded-[10px] object-contain shadow-[0_20px_80px_rgba(0,0,0,0.35)]"
+          className="max-h-full max-w-full rounded-[8px] border border-white/10 object-contain shadow-[0_24px_64px_rgba(0,0,0,0.45)]"
           draggable={false}
         />
       </div>

@@ -63,3 +63,25 @@ export async function hideCurrentWindowFallback() {
 
   await getCurrentWindow().hide();
 }
+
+export type WindowPresentation = "quick" | "manager";
+
+export async function getWindowPresentation(): Promise<WindowPresentation> {
+  if (!isTauri()) return "quick";
+  return invoke<WindowPresentation>("get_window_presentation");
+}
+
+export async function showQuickPanel() {
+  if (!isTauri()) return;
+  await invoke("show_quick_panel");
+}
+
+export async function startMainWindowDragging() {
+  if (!isTauri()) return;
+  await getCurrentWindow().startDragging();
+}
+
+export async function startMainWindowResizing() {
+  if (!isTauri()) return;
+  await getCurrentWindow().startResizeDragging("SouthEast");
+}

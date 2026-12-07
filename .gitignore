@@ -67,3 +67,6 @@ release-assets/
 # OS/editor noise
 .DS_Store
 Thumbs.db
+
+# CPUI 迁移备份、测试日志和离屏图像
+.tools/cpui-migration/

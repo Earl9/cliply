@@ -42,6 +42,27 @@ pub(crate) fn load_items(
     collect_items(connection, rows)
 }
 
+pub(crate) fn load_recent_items(
+    connection: &Connection,
+    pinned_only: bool,
+    limit: i64,
+) -> Result<Vec<ClipboardItemDto>, CliplyError> {
+    // Change ordering before LIMIT, not just the already-truncated frontend page.
+    let sql = LIST_ITEMS_SQL.replace("clipboard_items.is_pinned DESC, ", "");
+    let mut statement = connection.prepare(&sql)?;
+    let rows = statement.query_map(params!["", pinned_only, limit, 0], map_item_row)?;
+    collect_items(connection, rows)
+}
+
+pub(crate) fn search_recent_items(
+    connection: &Connection,
+    query: &str,
+    pinned_only: bool,
+    limit: i64,
+) -> Result<Vec<ClipboardItemDto>, CliplyError> {
+    search_items_in_order(connection, query, "", pinned_only, limit, 0, true)
+}
+
 pub(crate) fn load_item(
     connection: &Connection,
     id: &str,
@@ -305,6 +326,31 @@ pub(crate) fn search_items(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<ClipboardItemDto>, CliplyError> {
+    search_items_in_order(
+        connection,
+        query,
+        item_type,
+        pinned_only,
+        limit,
+        offset,
+        false,
+    )
+}
+
+fn search_items_in_order(
+    connection: &Connection,
+    query: &str,
+    item_type: &str,
+    pinned_only: bool,
+    limit: i64,
+    offset: i64,
+    recent_first: bool,
+) -> Result<Vec<ClipboardItemDto>, CliplyError> {
+    let pinned_order = if recent_first {
+        ""
+    } else {
+        "ci.is_pinned DESC, "
+    };
     let pinned_only = if pinned_only { 1 } else { 0 };
     // The stored columns keep their original casing, but SQLite LIKE is already
     // case-insensitive for ASCII and CJK has no case, so the query (lowercased
@@ -313,7 +359,7 @@ pub(crate) fn search_items(
 
     if let Some(fts_query) = build_fts_query(query) {
         let mut statement = connection.prepare(
-            "SELECT ci.id, ci.type, COALESCE(ci.title, ''),
+            &"SELECT ci.id, ci.type, COALESCE(ci.title, ''),
                     COALESCE(ci.preview_text, ''), COALESCE(ci.source_app, ''),
                     ci.source_window, ci.copied_at, ci.created_at,
                     COALESCE(ci.size_bytes, 0), ci.is_pinned, COALESCE(ci.sensitive_score, 0),
@@ -347,7 +393,8 @@ pub(crate) fn search_items(
                     )
                )
              ORDER BY ci.is_pinned DESC, ci.copied_at DESC
-             LIMIT ?5 OFFSET ?6",
+             LIMIT ?5 OFFSET ?6"
+                .replace("ci.is_pinned DESC, ", pinned_order),
         )?;
 
         let rows = statement.query_map(
@@ -359,7 +406,7 @@ pub(crate) fn search_items(
     }
 
     let mut statement = connection.prepare(
-        "SELECT ci.id, ci.type, COALESCE(ci.title, ''),
+        &"SELECT ci.id, ci.type, COALESCE(ci.title, ''),
                 COALESCE(ci.preview_text, ''), COALESCE(ci.source_app, ''),
                 ci.source_window, ci.copied_at, ci.created_at,
                 COALESCE(ci.size_bytes, 0), ci.is_pinned, COALESCE(ci.sensitive_score, 0),
@@ -388,7 +435,8 @@ pub(crate) fn search_items(
                 )
            )
          ORDER BY ci.is_pinned DESC, ci.copied_at DESC
-         LIMIT ?4 OFFSET ?5",
+         LIMIT ?4 OFFSET ?5"
+            .replace("ci.is_pinned DESC, ", pinned_order),
     )?;
 
     let rows = statement.query_map(
@@ -889,6 +937,75 @@ mod perf_probe {
             assert_eq!(
                 rows_a, rows_b,
                 "两种写法的结果集必须逐行、逐列相同 (type={type_filter:?}, pinned={pinned})"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod recent_order_tests {
+    use super::*;
+
+    fn database() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(include_str!("../db/migrations/001_init.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../db/migrations/002_fts.sql"))
+            .unwrap();
+        connection
+            .execute_batch("ALTER TABLE clipboard_items ADD COLUMN deleted_at TEXT;")
+            .unwrap();
+        for (id, pinned, copied) in [
+            ("pinned-old", true, "2026-01-01T00:00:00Z"),
+            ("recent", false, "2026-11-11T00:00:00Z"),
+            ("pinned-new", true, "2026-02-01T00:00:00Z"),
+        ] {
+            connection.execute("INSERT INTO clipboard_items (id,type,title,preview_text,source_app,hash,size_bytes,is_pinned,sensitive_score,copied_at,created_at,updated_at,is_deleted) VALUES (?1,'text','match %','match %','synthetic',?1,10,?2,0,?3,?3,?3,0)", params![id,pinned,copied]).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO clipboard_items_fts (item_id, title) VALUES (?1, 'indexonly')",
+                    [id],
+                )
+                .unwrap();
+        }
+        connection
+    }
+
+    #[test]
+    fn recent_order_is_applied_before_limit_and_keeps_manager_order() {
+        let connection = database();
+        assert_eq!(
+            load_recent_items(&connection, false, 1).unwrap()[0].id,
+            "recent"
+        );
+        assert_eq!(
+            load_items(&connection, "", false, 1, 0).unwrap()[0].id,
+            "pinned-new"
+        );
+        let pins = load_recent_items(&connection, true, 10).unwrap();
+        assert_eq!(
+            pins.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["pinned-new", "pinned-old"]
+        );
+    }
+
+    #[test]
+    fn recent_search_orders_both_fts_and_literal_fallback_before_limit() {
+        let connection = database();
+        for query in ["indexonly", "match", "%"] {
+            assert_eq!(
+                search_recent_items(&connection, query, false, 1).unwrap()[0].id,
+                "recent"
+            );
+            assert_eq!(
+                search_items(&connection, query, "", false, 1, 0).unwrap()[0].id,
+                "pinned-new"
+            );
+            assert_eq!(
+                search_recent_items(&connection, query, true, 1).unwrap()[0].id,
+                "pinned-new"
             );
         }
     }

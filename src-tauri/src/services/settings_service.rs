@@ -1,14 +1,17 @@
 use crate::models::settings::CliplySettings;
+use crate::runtime::AppContext;
+#[cfg(test)]
+use crate::window_presentation::WindowPresentation;
 use crate::{error::CliplyError, logger, platform, services::database_service, shortcuts};
 use rusqlite::{params, Connection};
 use serde::{de::DeserializeOwned, Serialize};
-use std::sync::RwLock;
-use tauri::{AppHandle, Emitter};
+use std::sync::{Mutex, RwLock};
 use time::OffsetDateTime;
 
 // Settings are read on every clipboard event and paste but written only through
 // update_settings, so a process-wide cache avoids re-running 19 queries per read.
 static SETTINGS_CACHE: RwLock<Option<CliplySettings>> = RwLock::new(None);
+static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
 fn cached_settings() -> Option<CliplySettings> {
     SETTINGS_CACHE.read().ok().and_then(|cache| cache.clone())
@@ -25,6 +28,7 @@ const KEY_AUTO_DELETE_DAYS: &str = "auto_delete_days";
 const KEY_PAUSE_MONITORING: &str = "pause_monitoring";
 const KEY_LAUNCH_AT_STARTUP: &str = "launch_at_startup";
 const KEY_START_MINIMIZED: &str = "start_minimized";
+const KEY_DEFAULT_WINDOW_PRESENTATION: &str = "default_window_presentation";
 const KEY_FOCUS_SEARCH_ON_OPEN: &str = "focus_search_on_open";
 const KEY_CLOSE_AFTER_PASTE: &str = "close_after_paste";
 const KEY_IMAGE_PASTE_FILE_FALLBACK: &str = "image_paste_file_fallback";
@@ -45,7 +49,7 @@ pub fn default_settings() -> CliplySettings {
     CliplySettings::default()
 }
 
-pub fn get_settings(app: &AppHandle) -> Result<CliplySettings, CliplyError> {
+pub fn get_settings(app: &AppContext) -> Result<CliplySettings, CliplyError> {
     if let Some(settings) = cached_settings() {
         return Ok(settings);
     }
@@ -57,11 +61,24 @@ pub fn get_settings(app: &AppHandle) -> Result<CliplySettings, CliplyError> {
 }
 
 pub fn update_settings(
-    app: &AppHandle,
+    app: &AppContext,
     settings: CliplySettings,
 ) -> Result<CliplySettings, CliplyError> {
+    let _write = SETTINGS_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    update_settings_inner(app, settings)
+}
+
+fn update_settings_inner(
+    app: &AppContext,
+    mut settings: CliplySettings,
+) -> Result<CliplySettings, CliplyError> {
     let connection = database_service::acquire(app)?;
-    let previous_settings = load_settings(&connection).unwrap_or_else(|_| default_settings());
+    let previous_settings = load_settings(&connection)?;
+    // 检查时间与忽略版本由专用接口维护，编辑中的设置表单不能回退它们。
+    settings.update.last_checked_at = previous_settings.update.last_checked_at.clone();
+    settings.update.ignored_version = previous_settings.update.ignored_version.clone();
     if previous_settings.global_shortcut != settings.global_shortcut {
         if let Err(error) = shortcuts::register_user_shortcut(app, &settings.global_shortcut) {
             let _ = shortcuts::register_user_shortcut(app, &previous_settings.global_shortcut);
@@ -83,11 +100,13 @@ pub fn update_settings(
     }
     save_settings(&connection, &settings)?;
     store_cached_settings(&settings);
-    let _ = app.emit("cliply-settings-changed", &settings);
+    app.publish(crate::runtime::AppEvent::SettingsChanged(Box::new(
+        settings.clone(),
+    )));
     Ok(settings)
 }
 
-pub fn reconcile_startup_setting(app: &AppHandle) {
+pub fn reconcile_startup_setting(app: &AppContext) {
     let settings = match get_settings(app) {
         Ok(settings) => settings,
         Err(error) => {
@@ -102,7 +121,7 @@ pub fn reconcile_startup_setting(app: &AppHandle) {
     }
 }
 
-fn log_startup_setting_synced(app: &AppHandle, settings: &CliplySettings, source: &str) {
+fn log_startup_setting_synced(app: &AppContext, settings: &CliplySettings, source: &str) {
     logger::info(
         app,
         "startup_setting",
@@ -113,13 +132,44 @@ fn log_startup_setting_synced(app: &AppHandle, settings: &CliplySettings, source
     );
 }
 
-pub fn set_monitoring_paused(app: &AppHandle, paused: bool) -> Result<CliplySettings, CliplyError> {
+pub fn set_monitoring_paused(
+    app: &AppContext,
+    paused: bool,
+) -> Result<CliplySettings, CliplyError> {
+    let _write = SETTINGS_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let mut settings = get_settings(app)?;
     settings.pause_monitoring = paused;
-    update_settings(app, settings)
+    update_settings_inner(app, settings)
 }
 
-pub fn is_monitoring_paused(app: &AppHandle) -> bool {
+/// 更新检查只写自己的字段，避免覆盖同时保存的外观、监听与快捷键配置。
+pub fn update_check_preferences(
+    app: &AppContext,
+    checked: Option<String>,
+    ignored: Option<String>,
+) -> Result<(), CliplyError> {
+    let _write = SETTINGS_WRITE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let connection = database_service::acquire(app)?;
+    let mut settings = load_settings(&connection)?;
+    if checked.is_some() {
+        settings.update.last_checked_at = checked;
+    }
+    if ignored.is_some() {
+        settings.update.ignored_version = ignored;
+    }
+    set_value(&connection, KEY_UPDATE, &settings.update)?;
+    store_cached_settings(&settings);
+    app.publish(crate::runtime::AppEvent::SettingsChanged(Box::new(
+        settings,
+    )));
+    Ok(())
+}
+
+pub fn is_monitoring_paused(app: &AppContext) -> bool {
     get_settings(app)
         .map(|settings| settings.pause_monitoring)
         .unwrap_or(false)
@@ -148,6 +198,8 @@ fn load_settings(connection: &Connection) -> Result<CliplySettings, CliplyError>
         start_minimized: stored_start_minimized
             .or(registry_start_minimized)
             .unwrap_or(default.start_minimized),
+        default_window_presentation: get_value(connection, KEY_DEFAULT_WINDOW_PRESENTATION)?
+            .unwrap_or(default.default_window_presentation),
         focus_search_on_open: get_value(connection, KEY_FOCUS_SEARCH_ON_OPEN)?
             .unwrap_or(default.focus_search_on_open),
         close_after_paste: get_value(connection, KEY_CLOSE_AFTER_PASTE)?
@@ -186,6 +238,11 @@ fn save_settings(connection: &Connection, settings: &CliplySettings) -> Result<(
         settings.launch_at_startup,
     )?;
     set_value(connection, KEY_START_MINIMIZED, settings.start_minimized)?;
+    set_value(
+        connection,
+        KEY_DEFAULT_WINDOW_PRESENTATION,
+        settings.default_window_presentation,
+    )?;
     set_value(
         connection,
         KEY_FOCUS_SEARCH_ON_OPEN,
@@ -256,4 +313,47 @@ fn set_value<T: Serialize>(
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_window_presentation_round_trips_and_defaults_for_existing_settings() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)",
+            )
+            .unwrap();
+        set_value(&connection, KEY_LAUNCH_AT_STARTUP, false).unwrap();
+        let mut settings = load_settings(&connection).unwrap();
+        assert_eq!(
+            settings.default_window_presentation,
+            WindowPresentation::Quick
+        );
+        for mode in [WindowPresentation::Manager, WindowPresentation::Quick] {
+            settings.default_window_presentation = mode;
+            save_settings(&connection, &settings).unwrap();
+            assert_eq!(
+                load_settings(&connection)
+                    .unwrap()
+                    .default_window_presentation,
+                mode
+            );
+        }
+    }
+
+    #[test]
+    fn default_window_presentation_is_optional_in_existing_ipc_payloads() {
+        let mut value = serde_json::to_value(CliplySettings::default()).unwrap();
+        assert_eq!(value["defaultWindowPresentation"], "quick");
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("defaultWindowPresentation");
+        let old: CliplySettings = serde_json::from_value(value).unwrap();
+        assert_eq!(old.default_window_presentation, WindowPresentation::Quick);
+    }
 }

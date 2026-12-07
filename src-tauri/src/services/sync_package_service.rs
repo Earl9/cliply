@@ -1,4 +1,5 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use crate::services::{
     database_service, sync_crypto_service, sync_merge_service, sync_queue_service, sync_service,
 };
@@ -7,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
 use time::OffsetDateTime;
 
 pub const SYNC_PACKAGE_APP: &str = "Cliply";
@@ -154,7 +154,7 @@ pub struct SyncPackageStatus {
 }
 
 pub fn export_sync_package(
-    app: &AppHandle,
+    app: &AppContext,
     path: String,
     password: String,
 ) -> Result<(), CliplyError> {
@@ -170,7 +170,7 @@ pub fn export_sync_package(
 }
 
 pub fn build_sync_package_bytes(
-    app: &AppHandle,
+    app: &AppContext,
     password: &str,
 ) -> Result<BuiltSyncPackage, CliplyError> {
     let mut connection = database_service::acquire(app)?;
@@ -211,7 +211,7 @@ pub fn build_sync_package_bytes(
 }
 
 pub fn import_sync_package(
-    app: &AppHandle,
+    app: &AppContext,
     path: String,
     password: String,
 ) -> Result<SyncImportResult, CliplyError> {
@@ -220,7 +220,7 @@ pub fn import_sync_package(
 }
 
 pub fn import_sync_package_bytes(
-    app: &AppHandle,
+    app: &AppContext,
     package_bytes: &[u8],
     password: &str,
 ) -> Result<SyncImportResult, CliplyError> {
@@ -243,7 +243,7 @@ pub fn import_sync_package_bytes(
 }
 
 pub fn import_sync_payload(
-    app: &AppHandle,
+    app: &AppContext,
     payload: &SyncPackagePayload,
 ) -> Result<SyncImportResult, CliplyError> {
     let mut connection = database_service::acquire(app)?;
@@ -261,7 +261,7 @@ pub fn import_sync_payload(
     Ok(result)
 }
 
-pub fn get_sync_package_status(app: &AppHandle) -> Result<SyncPackageStatus, CliplyError> {
+pub fn get_sync_package_status(app: &AppContext) -> Result<SyncPackageStatus, CliplyError> {
     let connection = database_service::acquire(app)?;
     Ok(SyncPackageStatus {
         last_exported_at: get_sync_state_value(&connection, LAST_EXPORTED_AT_KEY)?,

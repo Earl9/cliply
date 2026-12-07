@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteSyncStatus } from "@/lib/settingsRepository";
 
@@ -33,6 +33,7 @@ afterEach(cleanup);
 
 const { defaultSettingsState } = await import("@/stores/settingsStore");
 const { SyncSettingsTab } = await import("@/components/settings/SyncSettingsTab");
+const { useSyncSettings } = await import("@/components/settings/useSyncSettings");
 
 /**
  * 后端已经保存过一份 WebDAV / FTP 配置：状态刷新时如果草稿重置逻辑被重新触发，
@@ -149,5 +150,21 @@ describe("SyncSettingsTab 缺陷回归", () => {
     await triggerStatusRefresh();
 
     expect(hostInput).toHaveValue("ftp.example.com");
+  });
+
+  it("在途状态读取不会覆盖随后编辑的自动同步配置，也不会因 dirty 改变重复读取", async () => {
+    let resolve!: (value: RemoteSyncStatus) => void;
+    settingsRepo.getRemoteSyncStatus.mockReturnValueOnce(new Promise<RemoteSyncStatus>((done) => { resolve = done; }));
+    const { result } = renderHook(() => useSyncSettings());
+    await waitFor(() => expect(settingsRepo.getRemoteSyncStatus).toHaveBeenCalledTimes(1));
+    act(() => {
+      result.current.handleAutoSyncEnabledChange(true);
+      result.current.handleAutoSyncIntervalChange(17);
+    });
+    await act(async () => resolve(remoteStatus(7)));
+    expect(result.current.remoteSyncStatus.snapshotCount).toBe(7);
+    expect(result.current.autoSyncEnabled).toBe(true);
+    expect(result.current.autoSyncIntervalMinutes).toBe(17);
+    expect(settingsRepo.getRemoteSyncStatus).toHaveBeenCalledTimes(1);
   });
 });

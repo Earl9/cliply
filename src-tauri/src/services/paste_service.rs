@@ -1,29 +1,28 @@
 use crate::error::CliplyError;
 use crate::logger;
 use crate::platform::{self, ClipboardWritePayload};
+use crate::runtime::AppContext;
 use crate::services::{blob_service, database_service, settings_service};
 use rusqlite::params;
 use std::path::Path;
-use std::thread;
-use std::time::Duration;
-use tauri::{AppHandle, Manager};
 
-pub fn copy_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyError> {
+pub fn copy_clipboard_item(app: &AppContext, id: String) -> Result<(), CliplyError> {
     write_item_to_clipboard(app, &id, false)?;
     logger::info(app, "clipboard_copy", format!("item_id={id}"));
     Ok(())
 }
 
-pub fn paste_clipboard_item(app: &AppHandle, id: String) -> Result<(), CliplyError> {
+pub fn paste_clipboard_item(app: &AppContext, id: String) -> Result<(), CliplyError> {
+    let target = platform::paste_target();
     write_item_to_clipboard(app, &id, false)?;
+    paste_to_saved_target(app, target)?;
     increment_used_count(app, &id)?;
-    prepare_paste_target(app);
-    platform::paste_to_foreground()?;
     logger::info(app, "clipboard_paste", format!("item_id={id} mode=rich"));
     Ok(())
 }
 
-pub fn paste_plain_text(app: &AppHandle, id: String) -> Result<(), CliplyError> {
+pub fn paste_plain_text(app: &AppContext, id: String) -> Result<(), CliplyError> {
+    let target = platform::paste_target();
     let text = load_plain_paste_text(app, &id)?;
     platform::write_clipboard_payload(
         ClipboardWritePayload {
@@ -34,37 +33,61 @@ pub fn paste_plain_text(app: &AppHandle, id: String) -> Result<(), CliplyError> 
         },
         main_window_handle(app),
     )?;
+    paste_to_saved_target(app, target)?;
     increment_used_count(app, &id)?;
-    prepare_paste_target(app);
-    platform::paste_to_foreground()?;
     logger::info(app, "clipboard_paste", format!("item_id={id} mode=plain"));
     Ok(())
 }
 
-fn prepare_paste_target(app: &AppHandle) {
-    let close_after_paste = settings_service::get_settings(app)
-        .map(|settings| settings.close_after_paste)
-        .unwrap_or(true);
+fn paste_to_saved_target(
+    app: &AppContext,
+    target: Option<platform::PasteTarget>,
+) -> Result<(), CliplyError> {
+    let target = target.ok_or_else(platform::paste_target_error)?;
+    let close_after_paste = app.host().presentation()
+        == crate::window_presentation::WindowPresentation::Quick
+        || settings_service::get_settings(app)
+            .map(|settings| settings.close_after_paste)
+            .unwrap_or(true);
 
-    if close_after_paste {
-        hide_main_window(app);
-    }
+    crate::shortcuts::with_paste_shortcut_suspended(app, || {
+        run_targeted_paste(
+            || {
+                let restored = platform::restore_paste_target(target);
+                logger::info(
+                    app,
+                    "paste_target_restore",
+                    format!(
+                        "target={target:?} restored={} close_after_paste={close_after_paste}",
+                        restored.is_ok()
+                    ),
+                );
+                restored
+            },
+            || platform::paste_to_target(target),
+            || {
+                if close_after_paste {
+                    hide_main_window(app);
+                }
+            },
+        )
+    })
+}
 
-    thread::sleep(Duration::from_millis(80));
-
-    let restored = platform::restore_paste_target();
-    logger::info(
-        app,
-        "paste_target_restore",
-        format!("restored={restored} close_after_paste={close_after_paste}"),
-    );
-    if restored || close_after_paste {
-        thread::sleep(Duration::from_millis(80));
-    }
+fn run_targeted_paste(
+    restore: impl FnOnce() -> Result<(), CliplyError>,
+    send: impl FnOnce() -> Result<(), CliplyError>,
+    hide: impl FnOnce(),
+) -> Result<(), CliplyError> {
+    // 保留前台权限直到目标真正激活；发送前再次校验，失败时不主动隐藏面板。
+    restore()?;
+    send()?;
+    hide();
+    Ok(())
 }
 
 fn write_item_to_clipboard(
-    app: &AppHandle,
+    app: &AppContext,
     id: &str,
     force_file_fallback: bool,
 ) -> Result<(), CliplyError> {
@@ -79,7 +102,7 @@ fn write_item_to_clipboard(
 /// fallback pasting an image item into them does nothing. Failures are
 /// non-fatal: the DIB fallback keeps working as before.
 fn prepare_image_file_fallback(
-    app: &AppHandle,
+    app: &AppContext,
     id: &str,
     payload: &mut ClipboardWritePayload,
     force: bool,
@@ -107,7 +130,7 @@ fn prepare_image_file_fallback(
     }
 }
 
-fn load_item_payload(app: &AppHandle, id: &str) -> Result<ClipboardWritePayload, CliplyError> {
+fn load_item_payload(app: &AppContext, id: &str) -> Result<ClipboardWritePayload, CliplyError> {
     let connection = database_service::acquire(app)?;
     let item_type = connection.query_row(
         "SELECT type
@@ -142,7 +165,7 @@ fn load_item_payload(app: &AppHandle, id: &str) -> Result<ClipboardWritePayload,
 /// Plain-text paste payload: text items paste their text, image items paste
 /// the image's file path so text-only targets (terminals, editors, CLI tools)
 /// receive something usable.
-fn load_plain_paste_text(app: &AppHandle, id: &str) -> Result<String, CliplyError> {
+fn load_plain_paste_text(app: &AppContext, id: &str) -> Result<String, CliplyError> {
     let connection = database_service::acquire(app)?;
     let item_type = connection.query_row(
         "SELECT type
@@ -229,22 +252,11 @@ fn load_item_image_path(
     }
 }
 
-fn main_window_handle(app: &AppHandle) -> Option<isize> {
-    #[cfg(target_os = "windows")]
-    {
-        app.get_webview_window("main")
-            .and_then(|window| window.hwnd().ok())
-            .map(|hwnd| hwnd.0 as isize)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = app;
-        None
-    }
+fn main_window_handle(app: &AppContext) -> Option<isize> {
+    app.host().main_window_handle()
 }
 
-fn increment_used_count(app: &AppHandle, id: &str) -> Result<(), CliplyError> {
+fn increment_used_count(app: &AppContext, id: &str) -> Result<(), CliplyError> {
     let connection = database_service::acquire(app)?;
     connection.execute(
         "UPDATE clipboard_items
@@ -257,9 +269,53 @@ fn increment_used_count(app: &AppHandle, id: &str) -> Result<(), CliplyError> {
     Ok(())
 }
 
-fn hide_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.hide();
+fn hide_main_window(app: &AppContext) {
+    if let Err(error) = app.host().hide_window() {
+        logger::error(app, "paste_window_hide_failed", error);
+    }
+}
+
+#[cfg(test)]
+mod paste_target_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn failed_restore_does_not_send_or_hide() {
+        assert!(run_targeted_paste(
+            || Err(platform::paste_target_error()),
+            || panic!("恢复失败后不得发送粘贴"),
+            || panic!("恢复失败后不得主动隐藏窗口"),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn focus_change_before_send_does_not_hide_or_report_success() {
+        assert!(run_targeted_paste(
+            || Ok(()),
+            || Err(platform::paste_target_error()),
+            || panic!("发送前焦点变化，不得隐藏窗口"),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn hide_only_follows_confirmed_target_and_successful_input() {
+        let events = RefCell::new(Vec::new());
+        run_targeted_paste(
+            || {
+                events.borrow_mut().push("restore");
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("send");
+                Ok(())
+            },
+            || events.borrow_mut().push("hide"),
+        )
+        .unwrap();
+        assert_eq!(*events.borrow(), ["restore", "send", "hide"]);
     }
 }
 

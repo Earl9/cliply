@@ -28,6 +28,11 @@ export function GeneralSettingsTab({
         onChange={(value) => updateDraft("startMinimized", value)}
       />
       <ToggleRow
+        label="默认唤起历史管理大窗"
+        checked={draft.defaultWindowPresentation === "manager"}
+        onChange={(enabled) => updateDraft("defaultWindowPresentation", enabled ? "manager" : "quick")}
+      />
+      <ToggleRow
         label="打开窗口后自动聚焦搜索框"
         checked={draft.focusSearchOnOpen}
         onChange={(value) => updateDraft("focusSearchOnOpen", value)}

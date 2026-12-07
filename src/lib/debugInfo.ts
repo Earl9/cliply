@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { version as packageVersion } from "../../package.json";
 
 export type CliplyDebugInfo = {
   appVersion: string;
@@ -17,7 +18,7 @@ export type CliplyDebugInfo = {
 export async function getCliplyDebugInfo(): Promise<CliplyDebugInfo> {
   if (!isTauri()) {
     return {
-      appVersion: "0.4.1-beta.13",
+      appVersion: packageVersion,
       logPath: "%APPDATA%\\com.cliply.app\\cliply.log",
       logDir: "%APPDATA%\\com.cliply.app",
       databasePath: "%APPDATA%\\com.cliply.app\\cliply.db",

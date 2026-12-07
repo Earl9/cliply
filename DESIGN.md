@@ -1,5 +1,8 @@
 # Cliply Design System
 
+> 当前原生实现：主程序与安装器已迁移至 CPUI 0.1.4，运行架构、数据兼容与验证入口见 [CPUI 迁移说明](docs/cpui-migration.md)。下文涉及 React/Tauri 的内容保留为迁移前设计参考。
+
+
 Cliply is a compact local clipboard instrument. The primary design direction
 is Open Design `modern-workbench`, refined with `bolder` for stronger visual
 presence and a disciplined single-accent system. The interface stays compact,

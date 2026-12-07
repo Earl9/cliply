@@ -54,7 +54,7 @@ export function HistorySettingsTab({
         <button
           type="button"
           onClick={onClearHistory}
-          className="h-10 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-danger-soft)] px-3 text-left text-sm font-semibold text-[color:var(--cliply-danger)] transition-colors hover:border-[color:var(--cliply-danger)]"
+          className="cliply-interactive flex h-9 items-center rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-danger-soft)] px-3 text-left text-[13px] font-medium text-[color:var(--cliply-danger)] transition-colors hover:border-[color:var(--cliply-danger)]"
         >
           清空未固定记录
         </button>

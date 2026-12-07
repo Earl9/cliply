@@ -322,7 +322,7 @@ export async function importFromRemoteSyncFolder(password: string): Promise<Remo
   return invoke<RemoteSyncResult>("import_from_remote_sync_folder", { password });
 }
 
-function readMockSettings(): CliplySettings {
+export function readMockSettings(): CliplySettings {
   try {
     const raw = window.localStorage.getItem("cliply.settings");
     if (!raw) {

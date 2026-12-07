@@ -453,7 +453,7 @@ function SetupScreen({
             </div>
             <div>
               <span>默认快捷键</span>
-              <strong>Ctrl + Shift + V</strong>
+              <strong>Ctrl + V</strong>
             </div>
           </div>
         )}
@@ -781,7 +781,7 @@ function CompleteScreen({
                   : "程序文件已移除，剪贴板历史记录和应用设置已保留。"
               : isUpdate
                 ? "程序文件已更新，剪贴板历史记录和应用设置已保留。Cliply 将自动启动。"
-                : "Cliply 已安装。使用 Ctrl + Shift + V 可打开剪贴板历史记录。"}
+                : "Cliply 已安装。默认使用 Ctrl + V 可打开快速粘贴面板。"}
             </p>
           </div>
         </div>

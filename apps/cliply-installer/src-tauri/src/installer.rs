@@ -34,6 +34,11 @@ pub enum InstallError {
         path: String,
         source: std::io::Error,
     },
+    #[error("无法读取安装目录 {path}：{source}")]
+    ReadDir {
+        path: String,
+        source: std::io::Error,
+    },
     #[error("无法写入文件 {path}：{source}")]
     WriteFile {
         path: String,
@@ -222,7 +227,9 @@ where
         platform::set_start_on_login(PRODUCT_NAME, &exe_path, options.start_on_login)?;
     }
 
-    let _ = remove_stale_product_icons(&install_dir, Some(&icon_path));
+    if let Err(error) = remove_stale_product_icons(&install_dir, Some(PRODUCT_ICON)) {
+        append_install_log(&format!("清理旧版图标失败：{error}"));
+    }
     refresh_shell_icon_cache();
     on_progress(progress(
         100,
@@ -331,7 +338,7 @@ where
         remove_user_data()?;
     }
 
-    schedule_self_delete_if_needed(&install_dir);
+    schedule_self_delete_if_needed(&install_dir)?;
     on_progress(progress(100, "卸载完成"));
 
     Ok(UninstallOutcome {
@@ -386,34 +393,35 @@ fn remove_installed_files(install_dir: &Path) -> InstallResult<()> {
     Ok(())
 }
 
-fn remove_stale_product_icons(install_dir: &Path, keep: Option<&Path>) -> InstallResult<()> {
+fn remove_stale_product_icons(install_dir: &Path, keep: Option<&str>) -> InstallResult<()> {
+    let read_error = |source| InstallError::ReadDir {
+        path: install_dir.to_string_lossy().to_string(),
+        source,
+    };
     let entries = match fs::read_dir(install_dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => {
-            return Err(InstallError::ReplaceLockedFile {
-                path: install_dir.to_string_lossy().to_string(),
-                source,
-            })
-        }
+        Err(source) => return Err(read_error(source)),
     };
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if keep.is_some_and(|keep_path| paths_equal(&path, keep_path)) {
-            continue;
-        }
-
-        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+    for entry in entries {
+        let entry = entry.map_err(read_error)?;
+        let name = entry.file_name();
+        let Some(file_name) = name.to_str() else {
             continue;
         };
-        let is_legacy_icon = file_name.eq_ignore_ascii_case("cliply.ico");
+        if keep.is_some_and(|keep_name| file_name.eq_ignore_ascii_case(keep_name)) {
+            continue;
+        }
         let is_versioned_icon = file_name
             .to_ascii_lowercase()
             .strip_prefix("cliply-")
-            .is_some_and(|suffix| suffix.ends_with(".ico"));
-        if is_legacy_icon || is_versioned_icon {
-            remove_file_with_retry(&path)?;
+            .and_then(|suffix| suffix.strip_suffix(".ico"))
+            .is_some_and(|version| semver::Version::parse(version).is_ok());
+        if (file_name.eq_ignore_ascii_case("cliply.ico") || is_versioned_icon)
+            && entry.file_type().map_err(read_error)?.is_file()
+        {
+            remove_file_with_retry(&entry.path())?;
         }
     }
 
@@ -457,25 +465,13 @@ fn paths_equal(left: &Path, right: &Path) -> bool {
     left == right
 }
 
-fn schedule_self_delete_if_needed(install_dir: &Path) {
-    let Ok(current_exe) = std::env::current_exe() else {
-        return;
-    };
+fn schedule_self_delete_if_needed(install_dir: &Path) -> InstallResult<()> {
+    let current_exe = std::env::current_exe().map_err(InstallError::CurrentExe)?;
     let uninstall_exe = install_dir.join(PRODUCT_UNINSTALLER);
     if !paths_equal(&current_exe, &uninstall_exe) {
-        return;
+        return Ok(());
     }
-
-    let command = format!(
-        "ping 127.0.0.1 -n 3 > NUL & del /F /Q \"{}\" & rmdir \"{}\" 2> NUL",
-        current_exe.to_string_lossy(),
-        install_dir.to_string_lossy()
-    );
-
-    let _ = Command::new("cmd")
-        .args(["/C", &command])
-        .creation_flags_no_window()
-        .spawn();
+    crate::self_cleanup::schedule(&current_exe).map_err(InstallError::Launch)
 }
 
 fn write_file_atomic(path: &Path, bytes: &[u8]) -> InstallResult<()> {
@@ -749,21 +745,12 @@ fn clear_readonly(path: &Path) {
     }
 }
 
-fn normalize_install_dir(value: &str) -> InstallResult<PathBuf> {
-    let trimmed = value.trim().trim_matches('"');
-    if trimmed.is_empty() {
+pub(crate) fn normalize_install_dir(value: &str) -> InstallResult<PathBuf> {
+    if value.trim().is_empty() {
         return Err(InstallError::EmptyInstallDir);
     }
-
-    let path = PathBuf::from(trimmed);
-    if path
-        .components()
-        .any(|component| matches!(component, std::path::Component::ParentDir))
-    {
-        return Err(InstallError::InvalidInstallDir(trimmed.to_string()));
-    }
-
-    Ok(path)
+    crate::install_path::validate_install_dir(value)
+        .map_err(|_| InstallError::InvalidInstallDir(value.to_string()))
 }
 
 fn detect_default_install_dir(default_install_dir: &str) -> Option<String> {
@@ -829,11 +816,116 @@ mod tests {
     const FILE_SHARE_READ: u32 = 0x0000_0001;
 
     #[test]
+    fn icon_cleanup_preserves_neighboring_files_and_directories() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "cliply-installer-icons-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        let current = root.join(PRODUCT_ICON);
+        let legacy = root.join("Cliply.ico");
+        let previous = root.join("Cliply-0.1.0-beta.2+build.3.ICO");
+        let custom = root.join("cliply-custom.ico");
+        let directory = root.join("cliply-1.2.3.ico");
+        for path in [&current, &legacy, &previous, &custom] {
+            fs::write(path, b"icon").unwrap();
+        }
+        fs::create_dir(&directory).unwrap();
+
+        remove_stale_product_icons(&root, Some(PRODUCT_ICON)).unwrap();
+        assert!(current.is_file());
+        assert!(!legacy.exists());
+        assert!(!previous.exists());
+        remove_stale_product_icons(&root, None).unwrap();
+        assert!(!current.exists());
+        assert_eq!(fs::read(&custom).unwrap(), b"icon");
+        assert!(directory.is_dir());
+        fs::remove_file(custom).unwrap();
+        fs::remove_dir(directory).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn unsafe_paths_fail_at_install_update_uninstall_and_launch_before_side_effects() {
+        for value in [
+            "",
+            " ",
+            "Cliply",
+            "C:Cliply",
+            r"C:\a\..\Cliply",
+            r"C:\",
+            r"C:\NUL",
+            r"C:\Cliply:stream",
+        ] {
+            for is_update in [false, true] {
+                let result = install(
+                    InstallOptions {
+                        install_dir: value.into(),
+                        create_desktop_shortcut: false,
+                        start_on_login: false,
+                        is_update,
+                        preserve_user_data: true,
+                        launch_after_install: false,
+                        parent_pid: None,
+                    },
+                    |_| panic!("invalid paths must not start installation"),
+                );
+                assert!(
+                    matches!(
+                        result,
+                        Err(InstallError::EmptyInstallDir | InstallError::InvalidInstallDir(_))
+                    ),
+                    "{value:?}"
+                );
+            }
+            let result = uninstall(
+                UninstallOptions {
+                    install_dir: value.into(),
+                    remove_user_data: false,
+                },
+                |_| panic!("invalid paths must not start uninstallation"),
+            );
+            assert!(
+                matches!(
+                    result,
+                    Err(InstallError::EmptyInstallDir | InstallError::InvalidInstallDir(_))
+                ),
+                "{value:?}"
+            );
+            assert!(
+                matches!(
+                    launch_cliply(value.into()),
+                    Err(InstallError::EmptyInstallDir | InstallError::InvalidInstallDir(_))
+                ),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_special_character_paths_are_not_trimmed_unquoted_or_expanded() {
+        let value = r"C:\中文 %USERNAME% & ! (安装) ' [目录] $x ` ; = ,\Cliply";
+        let path = normalize_install_dir(value).unwrap();
+        assert_eq!(path.as_os_str(), std::ffi::OsStr::new(value));
+        assert_eq!(path.join(PRODUCT_EXE), Path::new(value).join("cliply.exe"));
+    }
+
+    #[test]
     fn appended_entries_carry_a_timestamp_and_do_not_overwrite_earlier_lines() {
-        let root =
-            std::env::temp_dir().join(format!("cliply-installer-log-test-{}", std::process::id()));
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "cliply-installer-log-test-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
         let path = root.join("installer.log");
-        let _ = fs::remove_dir_all(&root);
 
         append_install_log_at(&path, "安装 24%｜正在复制 Cliply 程序文件");
         append_install_log_at(&path, "安装 55%｜正在写入安装信息");

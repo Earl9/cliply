@@ -1,66 +1,33 @@
 $ErrorActionPreference = "Stop"
-
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$installerRoot = Join-Path $repoRoot "apps\cliply-installer"
-$payloadDir = Join-Path $installerRoot "src-tauri\payload"
-$installerIconsDir = Join-Path $installerRoot "src-tauri\icons"
-$installerPublicLogo = Join-Path $installerRoot "public\cliply-logo.png"
-
-$sourceExe = Join-Path $repoRoot "src-tauri\target\release\cliply.exe"
-$sourceIcon = Join-Path $repoRoot "src-tauri\icons\icon.ico"
-$sourceLogo = Join-Path $repoRoot "src\assets\cliply-logo.png"
-
-if (-not (Test-Path $sourceExe)) {
-  throw "Cliply release exe not found: $sourceExe. Run `npm run tauri -- build --bundles nsis` first."
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$payloadDir = Join-Path $repoRoot "apps/cliply-installer/src-tauri/payload"
+$sourceExe = Join-Path $repoRoot "src-tauri/target/release/cliply.exe"
+$sourceIcon = Join-Path $repoRoot "src-tauri/icons/icon.ico"
+if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
+  throw "找不到 Cliply 原生发布程序，请先运行 cargo build --manifest-path src-tauri/Cargo.toml --release --locked。"
 }
-
-if (-not (Test-Path $sourceIcon)) {
-  throw "Cliply icon not found: $sourceIcon"
-}
-
-if (-not (Test-Path $sourceLogo)) {
-  throw "Cliply logo not found: $sourceLogo"
-}
-
-New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
-New-Item -ItemType Directory -Path $installerIconsDir -Force | Out-Null
-New-Item -ItemType Directory -Path (Split-Path $installerPublicLogo -Parent) -Force | Out-Null
-
-$payloadExe = Join-Path $payloadDir "cliply.exe"
-$payloadExeGz = Join-Path $payloadDir "cliply.exe.gz"
-if (Test-Path $payloadExe) {
-  Remove-Item -Path $payloadExe -Force
-}
-
-if (Test-Path $payloadExeGz) {
-  Remove-Item -Path $payloadExeGz -Force
-}
-
 $inputStream = [System.IO.File]::OpenRead($sourceExe)
-$outputStream = [System.IO.File]::Create($payloadExeGz)
-$gzipStream = $null
 try {
-  $gzipStream = [System.IO.Compression.GzipStream]::new($outputStream, [System.IO.Compression.CompressionMode]::Compress)
-  $inputStream.CopyTo($gzipStream)
-} finally {
-  if ($gzipStream) {
-    $gzipStream.Dispose()
-  }
-  $outputStream.Dispose()
-  $inputStream.Dispose()
-}
-
-Copy-Item -Path $sourceIcon -Destination (Join-Path $payloadDir "cliply.ico") -Force
-Copy-Item -Path $sourceIcon -Destination (Join-Path $installerIconsDir "icon.ico") -Force
-Copy-Item -Path $sourceLogo -Destination $installerPublicLogo -Force
-
-$iconPngs = @("32x32.png", "128x128.png", "128x128@2x.png")
-foreach ($iconPng in $iconPngs) {
-  $source = Join-Path $repoRoot "src-tauri\icons\$iconPng"
-  if (Test-Path $source) {
-    Copy-Item -Path $source -Destination (Join-Path $installerIconsDir $iconPng) -Force
-  }
-}
-
-Get-ChildItem -Path $payloadDir, $installerIconsDir, (Split-Path $installerPublicLogo -Parent) |
-  Select-Object FullName, Length, LastWriteTime
+  if ($inputStream.ReadByte() -ne 0x4d -or $inputStream.ReadByte() -ne 0x5a) { throw "安装载荷不是 Windows PE 程序。" }
+  $inputStream.Position = 0
+  New-Item -ItemType Directory -Path $payloadDir -Force | Out-Null
+  $temporary = Join-Path $payloadDir "cliply.exe.gz.new"
+  $outputStream = [System.IO.File]::Create($temporary)
+  try {
+    $gzipStream = [System.IO.Compression.GzipStream]::new($outputStream, [System.IO.Compression.CompressionMode]::Compress, $true)
+    try { $inputStream.CopyTo($gzipStream) } finally { $gzipStream.Dispose() }
+  } finally { $outputStream.Dispose() }
+} finally { $inputStream.Dispose() }
+# 先验证压缩后的内容，再替换同一目标目录中的旧载荷。
+$archive = [System.IO.File]::OpenRead($temporary)
+try {
+  $decoded = [System.IO.Compression.GzipStream]::new($archive, [System.IO.Compression.CompressionMode]::Decompress)
+  try {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($sha.ComputeHash($decoded))).Replace("-", "") } finally { $sha.Dispose() }
+  } finally { $decoded.Dispose() }
+} finally { $archive.Dispose() }
+if ($actual -ne (Get-FileHash -LiteralPath $sourceExe -Algorithm SHA256).Hash) { throw "安装载荷校验失败，旧载荷已保留。" }
+Move-Item -LiteralPath $temporary -Destination (Join-Path $payloadDir "cliply.exe.gz") -Force
+Copy-Item -LiteralPath $sourceIcon -Destination (Join-Path $payloadDir "cliply.ico") -Force
+Get-Item -LiteralPath (Join-Path $payloadDir "cliply.exe.gz") | Select-Object FullName, Length

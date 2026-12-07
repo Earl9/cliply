@@ -1,8 +1,8 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use crate::services::database_service;
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
 use time::OffsetDateTime;
 
 pub const AUTO_SYNC_ENABLED_KEY: &str = "remote_sync_auto_enabled";
@@ -115,7 +115,7 @@ pub fn load_sync_export_checkpoint(
     })
 }
 
-pub fn abandon_sync_queue(app: &AppHandle) -> Result<SyncQueueAbandonResult, CliplyError> {
+pub fn abandon_sync_queue(app: &AppContext) -> Result<SyncQueueAbandonResult, CliplyError> {
     let mut connection = database_service::acquire(app)?;
     let abandoned_at = current_timestamp()?;
     abandon_sync_queue_at(&mut connection, &abandoned_at)

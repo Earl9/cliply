@@ -9,10 +9,10 @@ type ClipboardPreviewProps = {
 };
 
 const previewLabels: Record<ClipboardItemType, string> = {
-  code: "代码预览",
-  image: "图片预览",
-  link: "链接预览",
-  text: "文本预览",
+  code: "代码",
+  image: "图片",
+  link: "链接",
+  text: "文本",
 };
 
 const previewIcons = {
@@ -37,11 +37,11 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
 
       return (
         <div>
-          <pre className="cliply-code-surface cliply-code-font cliply-scrollbar max-h-[320px] overflow-auto py-3.5 text-[12.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
+          <pre className="cliply-code-surface cliply-code-font cliply-scrollbar max-h-[320px] overflow-auto py-3 text-[12.5px] leading-[1.65] text-[color:var(--cliply-body-text)]">
             <code>
               {lines.map((line, index) => (
-                <span key={index} className="block">
-                  <span className="mr-4 inline-block w-11 select-none border-r border-[color:var(--cliply-border-soft)] pr-3 text-right tabular-nums text-[color:var(--cliply-faint)]">
+                <span key={index} className="block pr-4">
+                  <span className="mr-3.5 inline-block w-10 select-none border-r border-[color:var(--cliply-border-soft)] pr-2.5 text-right text-[11px] tabular-nums text-[color:var(--cliply-placeholder)]">
                     {index + 1}
                   </span>
                   <span>{line || " "}</span>
@@ -50,7 +50,7 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
             </code>
           </pre>
           {truncated && (
-            <p className="px-4 py-2 text-[12px] text-[color:var(--cliply-muted)]">
+            <p className="border-t border-[color:var(--cliply-border-soft)] px-3.5 py-2 text-[11.5px] text-[color:var(--cliply-muted)]">
               仅预览部分代码，复制或粘贴可获取完整内容。
             </p>
           )}
@@ -63,9 +63,11 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
       const domain = getDomain(url);
 
       return (
-        <div className="cliply-link-preview px-5 py-4">
-          <div className="mb-1.5 text-[14px] font-semibold text-[color:var(--cliply-text)]">{domain}</div>
-          <p className="break-all text-[13px] leading-5 text-[color:var(--cliply-accent-on-soft)]">{url}</p>
+        <div className="cliply-link-preview px-4 py-3.5">
+          <div className="mb-1 text-[13.5px] font-medium text-[color:var(--cliply-text)]">{domain}</div>
+          <p className="cliply-code-font break-all text-[12.5px] leading-5 text-[color:var(--cliply-accent-on-soft)]">
+            {url}
+          </p>
         </div>
       );
     }
@@ -84,18 +86,18 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
               onOpenImage(item);
             }
           }}
-          className="cliply-image-checker grid h-[300px] w-full place-items-center overflow-hidden p-2 text-left disabled:cursor-default"
+          className="cliply-image-checker grid h-[290px] w-full place-items-center overflow-hidden p-3 text-left disabled:cursor-default"
         >
           {imageUrl && !imageLoadFailed ? (
             <img
               src={imageUrl}
               alt={item.imageAlt ?? item.title}
-              className="max-h-full max-w-full cursor-zoom-in object-contain"
+              className="max-h-full max-w-full cursor-zoom-in rounded-[4px] object-contain"
               onError={() => setImageLoadFailed(true)}
             />
           ) : (
-            <div className="grid place-items-center gap-2 text-[13px] text-[color:var(--cliply-muted)]">
-              <ImageIcon className="size-7" />
+            <div className="grid place-items-center gap-2 text-[12.5px] text-[color:var(--cliply-muted)]">
+              <ImageIcon className="size-6" strokeWidth={1.6} />
               <span>{imageUrl ? "图片加载失败" : "图片文件不可用"}</span>
             </div>
           )}
@@ -104,7 +106,7 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
     }
 
     return (
-      <p className="cliply-scrollbar max-h-[280px] min-h-28 overflow-auto whitespace-pre-wrap break-words px-5 py-4 text-[13.5px] leading-[1.7] text-[color:var(--cliply-body-text)]">
+      <p className="cliply-scrollbar max-h-[280px] min-h-24 overflow-auto whitespace-pre-wrap break-words px-4 py-3.5 text-[13.5px] leading-[1.68] text-[color:var(--cliply-body-text)]">
         {item.fullText ?? item.previewText}
       </p>
     );
@@ -112,13 +114,13 @@ export function ClipboardPreview({ item, onOpenImage }: ClipboardPreviewProps) {
 
   return (
     <section className="cliply-preview-panel overflow-hidden rounded-[8px] border border-[color:var(--cliply-border)]">
-      <header className="cliply-preview-header flex h-10 items-center justify-between gap-3 border-b border-[color:var(--cliply-border-soft)] px-3.5">
-        <span className="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold text-[color:var(--cliply-text)]">
-          <PreviewIcon className="size-3.5 text-[color:var(--cliply-accent)]" />
-          {previewLabels[item.type]}
+      <header className="cliply-preview-header flex h-[34px] items-center justify-between gap-3 border-b border-[color:var(--cliply-border-soft)] px-3.5">
+        <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] font-medium text-[color:var(--cliply-text-secondary)]">
+          <PreviewIcon className="size-3.5 text-[color:var(--cliply-muted)]" strokeWidth={1.75} />
+          <span>{previewLabels[item.type]}</span>
         </span>
-        <span className="cliply-caption truncate text-[10px] text-[color:var(--cliply-faint)]">
-          {item.formats[0]?.formatName ?? "标准格式"}
+        <span className="cliply-code-font truncate text-[10.5px] text-[color:var(--cliply-muted)]">
+          {item.formats[0]?.formatName ?? "text/plain"}
         </span>
       </header>
       {content}

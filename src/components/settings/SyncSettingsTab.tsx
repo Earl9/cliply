@@ -86,18 +86,18 @@ export function SyncSettingsTab({
       <SettingSection icon={RefreshCw} title="同步总览">
         <div
           className={clsx(
-            "rounded-[6px] border px-3 py-3",
+            "rounded-[6px] border px-3 py-2.5",
             activeProvider.type === "disabled"
               ? "border-[color:var(--cliply-border)] bg-[color:var(--cliply-muted-bg)]"
               : activeProviderUsable
                 ? "border-[color:var(--cliply-accent-border)] bg-[color:var(--cliply-accent-50)]"
-                : "border-[color:var(--cliply-warning)] bg-[color:var(--cliply-warning-soft)]",
+                : "border-[color:var(--cliply-warning)]/40 bg-[color:var(--cliply-warning-soft)]",
           )}
         >
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-[color:var(--cliply-text)]">
+                <span className="text-[13.5px] font-medium text-[color:var(--cliply-text)]">
                   当前启用：{syncProviderLabel(activeProvider.type)}
                 </span>
                 <Badge
@@ -116,7 +116,7 @@ export function SyncSettingsTab({
                       : "配置不完整"}
                 </Badge>
               </div>
-              <div className="cliply-code-font mt-1 break-all text-[12px] font-semibold text-[color:var(--cliply-muted)]">
+              <div className="cliply-code-font mt-1 break-all text-[12px] text-[color:var(--cliply-muted)]">
                 {syncProviderDescription(activeProvider)}
               </div>
             </div>
@@ -135,11 +135,11 @@ export function SyncSettingsTab({
           </div>
         </div>
         {editingProvider ? (
-          <p className="rounded-[6px] bg-[color:var(--cliply-info-soft)] px-3 py-2 text-xs font-semibold text-[color:var(--cliply-info)]">
+          <p className="rounded-[6px] border border-[color:var(--cliply-info)]/25 bg-[color:var(--cliply-info-soft)] px-3 py-2 text-[12px] font-medium text-[color:var(--cliply-info)]">
             正在编辑 {selectedProviderLabel}。保存后将设为当前同步方式。
           </p>
         ) : null}
-        <p className="rounded-[6px] bg-[color:var(--cliply-accent-50)] px-3 py-2 text-xs leading-5 text-[color:var(--cliply-muted)]">
+        <p className="rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-3 py-2 text-[12px] leading-5 text-[color:var(--cliply-muted)]">
           同步包使用密码加密。远程目录仅存储加密数据，不存储明文剪贴板内容。
         </p>
         <div className="grid grid-cols-3 gap-2 text-xs font-medium text-[color:var(--cliply-muted)]">
@@ -156,10 +156,10 @@ export function SyncSettingsTab({
           <SyncStat label="事件" value={String(remoteSyncStatus.pendingEventCount)} />
           <SyncStat label="图片" value={String(remoteSyncStatus.pendingBlobCount)} />
         </div>
-        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-surface)] px-3 py-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-semibold text-[color:var(--cliply-text)]">
+              <span className="text-[13px] font-medium text-[color:var(--cliply-text)]">
                 {pendingQueueCount > 0
                   ? `${pendingQueueCount} 项更改等待同步`
                   : remoteSyncStatus.fullExportRequired
@@ -170,13 +170,13 @@ export function SyncSettingsTab({
                 <Badge tone="amber">需完整快照</Badge>
               ) : null}
             </div>
-            <p className="mt-1 text-xs leading-5 text-[color:var(--cliply-muted)]">
+            <p className="mt-1 text-[12px] leading-5 text-[color:var(--cliply-muted)]">
               {remoteSyncStatus.fullExportRequired
                 ? "恢复同步后，Cliply 会先写入完整快照，再清理已放弃的队列状态。"
                 : "无法继续使用当前远程服务时，可以放弃这批待同步更改；本机剪贴板历史记录不会删除。"}
             </p>
             {remoteSyncStatus.lastQueueAbandonedAt ? (
-              <p className="mt-1 text-[11px] font-medium text-[color:var(--cliply-muted)]">
+              <p className="mt-1 text-[11px] font-medium tabular-nums text-[color:var(--cliply-muted)]">
                 上次放弃：{formatSyncTime(remoteSyncStatus.lastQueueAbandonedAt)}
                 {lastAbandonedCount > 0 ? ` · ${lastAbandonedCount} 项` : ""}
               </p>
@@ -186,7 +186,7 @@ export function SyncSettingsTab({
             type="button"
             disabled={queueBusy || pendingQueueCount === 0}
             onClick={() => setConfirmAbandonQueue(true)}
-            className="h-8 shrink-0 rounded-[6px] border border-[color:var(--cliply-danger)] px-3 text-xs font-semibold text-[color:var(--cliply-danger)] transition-colors hover:bg-[color:var(--cliply-danger-soft)] disabled:cursor-not-allowed disabled:border-[color:var(--cliply-border)] disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-interactive h-8 shrink-0 rounded-[6px] border border-[color:var(--cliply-danger)]/45 bg-transparent px-3 text-[12px] font-medium text-[color:var(--cliply-danger)] transition-colors hover:border-[color:var(--cliply-danger)] hover:bg-[color:var(--cliply-danger-soft)] disabled:cursor-not-allowed disabled:border-[color:var(--cliply-border)] disabled:text-[color:var(--cliply-disabled-text)] disabled:hover:bg-transparent"
           >
             {queueBusy ? "处理中…" : "放弃当前队列"}
           </button>
@@ -209,24 +209,24 @@ export function SyncSettingsTab({
                 type="button"
                 onClick={() => void handleSyncProviderChange(option.type)}
                 className={clsx(
-                  "flex min-h-[58px] min-w-0 flex-col items-center justify-center gap-1 rounded-[6px] border px-2 text-center transition-colors",
+                  "cliply-interactive flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-[6px] border px-2 text-center transition-[border-color,background-color,color]",
                   enabled
-                    ? "border-[color:var(--cliply-accent)] bg-[color:var(--cliply-accent-50)] text-[color:var(--cliply-accent-strong)]"
+                    ? "border-[color:var(--cliply-accent)] bg-[color:var(--cliply-accent-50)] text-[color:var(--cliply-text)]"
                     : selected
                       ? "border-[color:var(--cliply-border-strong)] bg-[color:var(--cliply-muted-bg)] text-[color:var(--cliply-text)]"
-                      : "border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] text-[color:var(--cliply-text)] hover:border-[color:var(--cliply-border-strong)]",
+                      : "border-[color:var(--cliply-border)] bg-[color:var(--cliply-surface)] text-[color:var(--cliply-text)] hover:border-[color:var(--cliply-border-strong)]",
                 )}
               >
-                <span className="truncate text-[13px] font-semibold">{option.label}</span>
+                <span className="truncate text-[13px] font-medium">{option.label}</span>
                 <span
                   className={clsx(
-                    "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                    "rounded-[4px] px-1.5 py-0.5 text-[10.5px] font-medium",
                     enabled &&
-                    "bg-[color:var(--cliply-accent-soft)] text-[color:var(--cliply-accent-strong)]",
+                      "bg-[color:var(--cliply-accent-soft)] text-[color:var(--cliply-accent-strong)]",
                     !enabled && selected && "bg-[color:var(--cliply-info-soft)] text-[color:var(--cliply-info)]",
                     !enabled &&
-                    !selected &&
-                    "bg-[color:var(--cliply-muted-bg)] text-[color:var(--cliply-muted)]",
+                      !selected &&
+                      "text-[color:var(--cliply-muted)]",
                   )}
                 >
                   {stateLabel}
@@ -268,9 +268,9 @@ export function SyncSettingsTab({
             max={1440}
             onChange={handleAutoSyncIntervalChange}
           />
-          <div className="flex min-w-0 items-center justify-between gap-3 rounded-[6px] bg-[color:var(--cliply-muted-bg)] px-2.5 py-1.5 text-[12px] font-medium text-[color:var(--cliply-muted)]">
+          <div className="flex min-w-0 items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-2.5 py-1.5 text-[12px] text-[color:var(--cliply-muted)]">
             <span>自动同步：{remoteSyncStatus.autoSyncEnabled ? "已开启" : "已关闭"}</span>
-            <span className="truncate">最近自动同步：{formatSyncTime(remoteSyncStatus.lastAutoSyncAt)}</span>
+            <span className="truncate tabular-nums">最近自动同步：{formatSyncTime(remoteSyncStatus.lastAutoSyncAt)}</span>
           </div>
         </SettingSection>
       ) : null}
@@ -278,15 +278,15 @@ export function SyncSettingsTab({
       <ImageSyncSettingsSection draft={draft} updateDraft={updateDraft} />
 
       <SettingSection icon={Shield} title="加密">
-        <div className="flex items-center justify-between gap-3 rounded-[6px] bg-[color:var(--cliply-muted-bg)] px-3 py-2">
-          <span className="text-xs font-medium text-[color:var(--cliply-muted)]">
+        <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-3 py-2">
+          <span className="text-[12px] text-[color:var(--cliply-muted)]">
             该密码用于同步包加密和自动同步。
           </span>
           <Badge tone={remoteSyncStatus.syncPasswordSaved ? "teal" : "neutral"}>
             {remoteSyncStatus.syncPasswordSaved ? "已保存密码" : "未保存密码"}
           </Badge>
         </div>
-        <label className="grid gap-1.5 text-sm font-medium text-[color:var(--cliply-muted)]">
+        <label className="grid gap-1.5 text-[13px] font-medium text-[color:var(--cliply-muted)]">
           同步密码
           <input
             type="password"
@@ -297,7 +297,7 @@ export function SyncSettingsTab({
                 ? "留空则继续使用已保存密码"
                 : "用于加密 .cliply-sync 文件；保存后可用于自动同步"
             }
-            className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] outline-none focus:border-[color:var(--cliply-accent)]"
+            className="h-8 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-input-bg)] px-2.5 text-[13px] text-[color:var(--cliply-text)] outline-none transition-[border-color,box-shadow] focus:border-[color:var(--cliply-accent)] focus:shadow-[0_0_0_2px_var(--cliply-focus-ring)]"
           />
         </label>
         <div className="grid grid-cols-2 gap-2">
@@ -305,7 +305,7 @@ export function SyncSettingsTab({
             type="button"
             disabled={providerBusy}
             onClick={() => void handleSaveAutoSync()}
-            className="h-9 rounded-[6px] bg-[color:var(--cliply-accent-strong)] px-3 text-[13px] font-semibold text-[color:var(--cliply-primary-text)] transition-colors hover:bg-[color:var(--cliply-accent-dark)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-btn-primary cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             {providerBusy ? "保存中…" : "保存同步配置"}
           </button>
@@ -313,7 +313,7 @@ export function SyncSettingsTab({
             type="button"
             disabled={providerBusy || !remoteSyncStatus.syncPasswordSaved}
             onClick={() => void handleClearAutoSyncPassword()}
-            className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] transition-colors hover:border-[color:var(--cliply-border-strong)] hover:bg-[color:var(--cliply-muted-bg)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-btn-outline cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             清除已保存密码
           </button>
@@ -330,7 +330,7 @@ export function SyncSettingsTab({
               !canUseRemoteProvider(remoteSyncStatus.provider)
             }
             onClick={() => void handleSyncWithRemoteNow()}
-            className="h-9 rounded-[6px] bg-[color:var(--cliply-accent-strong)] px-3 text-[13px] font-semibold text-[color:var(--cliply-primary-text)] transition-colors hover:bg-[color:var(--cliply-accent-dark)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-btn-primary cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             {syncBusy === "sync" ? "同步中…" : "立即同步"}
           </button>
@@ -338,7 +338,7 @@ export function SyncSettingsTab({
             type="button"
             disabled={syncActionDisabled}
             onClick={() => void handleExportSyncPackage()}
-            className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] transition-colors hover:bg-[color:var(--cliply-muted-bg)] disabled:cursor-not-allowed disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-btn-outline cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             {syncBusy === "export" ? "导出中…" : "导出同步包"}
           </button>
@@ -346,7 +346,7 @@ export function SyncSettingsTab({
             type="button"
             disabled={syncActionDisabled}
             onClick={() => void handleImportSyncPackage()}
-            className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] transition-colors hover:bg-[color:var(--cliply-muted-bg)] disabled:cursor-not-allowed disabled:text-[color:var(--cliply-disabled-text)]"
+            className="cliply-btn-outline cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
           >
             {syncBusy === "import" ? "导入中…" : "导入同步包"}
           </button>
@@ -361,7 +361,7 @@ export function SyncSettingsTab({
                 !canUseRemoteProvider(remoteSyncStatus.provider)
               }
               onClick={() => void handleExportToRemoteFolder()}
-              className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] transition-colors hover:bg-[color:var(--cliply-muted-bg)] disabled:cursor-not-allowed disabled:text-[color:var(--cliply-disabled-text)]"
+              className="cliply-btn-outline cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
             >
               {syncBusy === "export"
                 ? "导出中…"
@@ -375,7 +375,7 @@ export function SyncSettingsTab({
                 !canUseRemoteProvider(remoteSyncStatus.provider)
               }
               onClick={() => void handleImportFromRemoteFolder()}
-              className="h-9 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 text-[13px] font-semibold text-[color:var(--cliply-text)] transition-colors hover:bg-[color:var(--cliply-muted-bg)] disabled:cursor-not-allowed disabled:text-[color:var(--cliply-disabled-text)]"
+              className="cliply-btn-outline cliply-interactive h-8 rounded-[6px] px-3 text-[12.5px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
             >
               {syncBusy === "import"
                 ? "导入中…"
@@ -386,18 +386,18 @@ export function SyncSettingsTab({
       </SettingSection>
 
       <SettingSection icon={History} title="最近同步状态">
-        <div className="grid gap-1 rounded-[6px] bg-[color:var(--cliply-muted-bg)] px-3 py-2 text-xs font-medium text-[color:var(--cliply-muted)]">
+        <div className="grid gap-1 rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-3 py-2 text-[12px] tabular-nums text-[color:var(--cliply-muted)]">
           <span>最近导出：{formatSyncTime(syncStatus.lastExportedAt)}</span>
           <span>最近导入：{formatSyncTime(syncStatus.lastImportedAt)}</span>
           <span>最近同步：{formatSyncTime(remoteSyncStatus.lastSyncedAt)}</span>
         </div>
         {syncMessage ? (
-          <p className="rounded-[6px] bg-[color:var(--cliply-success-soft)] px-3 py-2 text-xs font-semibold text-[color:var(--cliply-success)]">
+          <p className="rounded-[6px] border border-[color:var(--cliply-success)]/25 bg-[color:var(--cliply-success-soft)] px-3 py-2 text-[12px] font-medium text-[color:var(--cliply-success)]">
             {syncMessage}
           </p>
         ) : null}
         {syncError ? (
-          <p className="rounded-[6px] bg-[color:var(--cliply-danger-soft)] px-3 py-2 text-xs font-semibold text-[color:var(--cliply-danger)]">
+          <p className="rounded-[6px] border border-[color:var(--cliply-danger)]/25 bg-[color:var(--cliply-danger-soft)] px-3 py-2 text-[12px] font-medium text-[color:var(--cliply-danger)]">
             {syncError}
           </p>
         ) : null}

@@ -4,33 +4,42 @@ version = "0.4.1-beta.14"
 description = "A local-first clipboard manager"
 authors = ["Cliply"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 
 [lib]
 name = "cliply_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
+
+[features]
+ui-preview = []
+
+[[example]]
+name = "cpui-layout-preview"
+required-features = ["ui-preview"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+winres = "0.1"
 
 [dependencies]
 aes-gcm = "0.10"
 argon2 = "0.5"
 base64 = "0.22"
+cpui = { version = "=0.1.4", features = ["png", "jpeg"] }
+dirs = "6"
+dpi = "0.1"
+global-hotkey = "0.7"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+minisign-verify = "0.2.5"
 rand = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
 sha2 = "0.10"
 suppaftp = { version = "8.0.3", features = ["native-tls", "no-log"] }
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-process = "2"
-tauri-plugin-single-instance = "2"
+tray-icon = "0.23"
 thiserror = "2"
-time = { version = "0.3", features = ["formatting", "macros"] }
+time = { version = "0.3", features = ["formatting", "macros", "parsing"] }
 ureq = "2.12"
 url = "2.5"
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -38,21 +47,23 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
   "Win32_Security_Cryptography",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Registry",
   "Win32_System_Threading",
+  "Win32_Storage_FileSystem",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_WindowsAndMessaging"
 ] }
-
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-updater = "2"
 
 [profile.release]
 # 发布产物：开启 LTO 并单 codegen 单元以缩小体积、提升运行性能。
@@ -60,3 +71,7 @@ tauri-plugin-updater = "2"
 codegen-units = 1
 lto = "fat"
 strip = "symbols"
+
+[patch.crates-io]
+cpui = { path = "../vendor/cpui" }
+cpui-render = { path = "../vendor/cpui-render" }

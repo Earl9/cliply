@@ -26,6 +26,7 @@ type ClipboardListProps = {
   loading?: boolean;
   errorMessage?: string | null;
   onFilterChange: (filter: ClipboardFilter) => void;
+  onResetFilters?: () => void;
   onSelectItem: (id: string) => void;
   onTogglePin: (id: string) => void;
   onPasteItem: (id: string) => void;
@@ -57,6 +58,7 @@ function ClipboardListComponent({
   loading = false,
   errorMessage = null,
   onFilterChange,
+  onResetFilters,
   onSelectItem,
   onTogglePin,
   onPasteItem,
@@ -79,7 +81,7 @@ function ClipboardListComponent({
   const scrollResetKeyRef = useRef(`${filter}|${hasQuery}`);
 
   // 上一次的选中项：用来区分「用户主动换选中」与「列表变化顶掉选中后的兜底回落」。
-  const previousSelectedIdRef = useRef(selectedId);
+  const previousSelectedIdRef = useRef<string | null | undefined>(undefined);
 
   // 视口锚点：列表内容变化时用它把「原本可见的那些行」留在原位。必须在渲染阶段采集
   // ——此刻 DOM 还是旧内容，viewport.scrollTop 也仍是变化前的值（浏览器把列表变短后
@@ -203,6 +205,9 @@ function ClipboardListComponent({
   useLayoutEffect(() => {
     const previousSelectedId = previousSelectedIdRef.current;
     previousSelectedIdRef.current = selectedId;
+    if (previousSelectedId === selectedId) {
+      return;
+    }
 
     const viewport = viewportRef.current;
     if (!viewport || !selectedId) {
@@ -240,11 +245,9 @@ function ClipboardListComponent({
         scrollTop: nextScrollTop,
       });
     }
-    // 只在「选中的条目发生变化」时把选中项滚入视口。这里刻意不依赖 items：
-    // 列表内容或顺序变化（取消固定、删除、剪贴板事件推送、切换筛选）时重跑，
-    // 会把视口强行拉到当前选中项，用户看到的就是视图「自己蹦走」。
-    // effect 闭包里的 items 是 selectedId 变化那一帧的快照，正是本次所需。
-  }, [selectedId]);
+    // 依赖完整的列表快照；上面的 ID 检查保证仅首次挂载或主动换选中时滚动，
+    // 内容/顺序变化仍只执行锚点补偿，不把视口强行拉回选中项。
+  }, [items, selectedId, updateVirtualRange]);
 
   // 切换筛选（或从「搜索中」回到「未搜索」）时列表内容整套替换，必须把视口
   // 带回顶部：否则旧的 scrollTop 会被保留，浏览器再按新内容高度把它夹到底部，
@@ -274,27 +277,27 @@ function ClipboardListComponent({
       virtualRangeRef.current = nextRange;
       setVirtualRange(nextRange);
     }
-  }, [filter, hasQuery]);
+  }, [filter, hasQuery, items.length]);
 
   const visibleItems = items.slice(virtualRange.start, virtualRange.end);
 
   return (
-    <section className="cliply-list-pane grid min-h-0 min-w-0 grid-rows-[48px_minmax(0,1fr)] overflow-hidden border-r border-[color:var(--cliply-border)]">
-      <header className="cliply-history-toolbar min-w-0 overflow-hidden px-2.5">
+    <section className="cliply-list-pane grid min-h-0 min-w-0 grid-rows-[44px_minmax(0,1fr)] overflow-hidden border-r border-[color:var(--cliply-border)]">
+      <header className="cliply-history-toolbar min-w-0 overflow-hidden px-2">
         <ClipboardFilterTabs filter={filter} onFilterChange={onFilterChange} />
       </header>
       <OverlayScrollArea
         scrollbarLabel="滚动历史记录"
         className="min-h-0"
-        viewportClassName="cliply-history-list px-1.5 pb-2 pr-3"
+        viewportClassName="cliply-history-list px-1.5 py-1.5 pr-2.5"
         viewportRef={viewportRef}
         onViewportMetricsChange={updateVirtualRange}
       >
         {loading ? (
-          <div className="space-y-1 pt-1">
+          <div className="space-y-1 pt-0.5">
             {Array.from({ length: 7 }).map((_, index) => (
-              <div key={index} className="flex h-[68px] items-center gap-3 rounded-md px-3">
-                <div className="size-7 shrink-0 animate-pulse rounded-md bg-[color:var(--cliply-muted-bg)]" />
+              <div key={index} className="flex h-[68px] items-center gap-2.5 rounded-[7px] px-3">
+                <div className="size-6 shrink-0 animate-pulse rounded-[5px] bg-[color:var(--cliply-muted-bg)]" />
                 <div className="min-w-0 flex-1">
                   <div className="mb-2 h-3 w-4/5 animate-pulse rounded-sm bg-[color:var(--cliply-muted-bg)]" />
                   <div className="h-2.5 w-28 animate-pulse rounded-sm bg-[color:var(--cliply-muted-bg)]" />
@@ -334,14 +337,11 @@ function ClipboardListComponent({
           </div>
         ) : (
           <EmptyState
-            title={hasQuery ? "未找到匹配的记录" : filter === "pinned" ? "暂无固定记录" : "暂无剪贴板记录"}
+            title={hasQuery ? "未找到匹配的记录" : filter === "pinned" ? "暂无固定记录" : filter !== "all" ? "此分类暂无记录" : "暂无剪贴板记录"}
             description={
-              hasQuery
-                ? "请更改搜索条件，或切换到“全部”。"
-                : filter === "pinned"
-                  ? "悬停记录后，点右侧的图钉即可固定记录。"
-                  : "复制文本、链接、图片或代码后，记录将显示在此处。"
+              hasQuery || filter !== "all" ? "" : "复制文本、链接、图片或代码后，记录将显示在此处。"
             }
+            onResetFilters={hasQuery || filter !== "all" ? onResetFilters : undefined}
           />
         )}
       </OverlayScrollArea>

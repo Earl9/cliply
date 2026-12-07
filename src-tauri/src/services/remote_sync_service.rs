@@ -1,5 +1,6 @@
 use crate::error::CliplyError;
 use crate::logger;
+use crate::runtime::AppContext;
 use crate::services::sync_control::{SyncCancellation, SyncControl};
 use crate::services::{
     database_service, sync_blob_service, sync_package_service, sync_queue_service,
@@ -12,8 +13,9 @@ use crate::services::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use tauri::AppHandle;
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
+
+mod credentials;
 
 const CONFIG_KEY: &str = "remote_sync_provider_config";
 const LOCAL_FOLDER_CONFIG_KEY: &str = "remote_sync_provider_config_local_folder";
@@ -99,7 +101,7 @@ struct RemoteSyncManifest {
     blobs_path: String,
 }
 
-pub fn get_remote_sync_status(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyError> {
+pub fn get_remote_sync_status(app: &AppContext) -> Result<RemoteSyncStatus, CliplyError> {
     let connection = database_service::acquire(app)?;
     let provider = get_provider_config_from_connection(&connection)?;
     let mut manifest_exists = get_bool_sync_state_value(&connection, MANIFEST_EXISTS_KEY)?;
@@ -133,7 +135,7 @@ pub fn get_remote_sync_status(app: &AppHandle) -> Result<RemoteSyncStatus, Clipl
 }
 
 pub fn set_remote_sync_provider(
-    app: &AppHandle,
+    app: &AppContext,
     config: SyncProviderConfig,
 ) -> Result<RemoteSyncStatus, CliplyError> {
     if !matches!(
@@ -149,10 +151,7 @@ pub fn set_remote_sync_provider(
     }
 
     let connection = database_service::acquire(app)?;
-    let config = merge_saved_provider_password(&connection, config)?;
-    validate_provider_config(&config)?;
-    set_json_state_value(&connection, CONFIG_KEY, &config)?;
-    cache_provider_config(&connection, &config)?;
+    let config = credentials::save(&connection, config)?;
 
     build_remote_sync_status(
         app,
@@ -165,7 +164,7 @@ pub fn set_remote_sync_provider(
 }
 
 pub fn update_auto_sync_config(
-    app: &AppHandle,
+    app: &AppContext,
     enabled: bool,
     interval_minutes: u64,
     password: Option<String>,
@@ -197,7 +196,7 @@ pub fn update_auto_sync_config(
     get_remote_sync_status(app)
 }
 
-pub fn clear_auto_sync_password(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyError> {
+pub fn clear_auto_sync_password(app: &AppContext) -> Result<RemoteSyncStatus, CliplyError> {
     sync_secret_service::clear_sync_password(app)?;
     let connection = database_service::acquire(app)?;
     set_sync_state_value(
@@ -208,7 +207,7 @@ pub fn clear_auto_sync_password(app: &AppHandle) -> Result<RemoteSyncStatus, Cli
     get_remote_sync_status(app)
 }
 
-pub fn abandon_sync_queue(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyError> {
+pub fn abandon_sync_queue(app: &AppContext) -> Result<RemoteSyncStatus, CliplyError> {
     let result = sync_queue_service::abandon_sync_queue(app)?;
     logger::info(
         app,
@@ -226,21 +225,21 @@ pub fn abandon_sync_queue(app: &AppHandle) -> Result<RemoteSyncStatus, CliplyErr
 }
 
 pub fn export_to_remote_sync_folder(
-    app: &AppHandle,
+    app: &AppContext,
     password: String,
 ) -> Result<RemoteSyncResult, CliplyError> {
     export_remote_snapshot(app, &password, &SyncControl::default())
 }
 
 pub fn import_from_remote_sync_folder(
-    app: &AppHandle,
+    app: &AppContext,
     password: String,
 ) -> Result<RemoteSyncResult, CliplyError> {
     import_remote_snapshots(app, &password, false, &SyncControl::default())
 }
 
 pub fn sync_with_remote_now(
-    app: &AppHandle,
+    app: &AppContext,
     password: Option<String>,
 ) -> Result<RemoteSyncResult, CliplyError> {
     let password = resolve_sync_password(app, password)?;
@@ -248,7 +247,7 @@ pub fn sync_with_remote_now(
 }
 
 pub(crate) fn run_auto_sync_cycle(
-    app: &AppHandle,
+    app: &AppContext,
     cancellation: SyncCancellation,
 ) -> Result<Option<RemoteSyncResult>, CliplyError> {
     let connection = database_service::acquire(app)?;
@@ -290,7 +289,7 @@ pub(crate) fn run_auto_sync_cycle(
 }
 
 fn sync_with_remote(
-    app: &AppHandle,
+    app: &AppContext,
     password: &str,
     only_new_snapshots: bool,
     force_export: bool,
@@ -323,7 +322,7 @@ fn sync_with_remote(
 }
 
 fn export_remote_snapshot(
-    app: &AppHandle,
+    app: &AppContext,
     password: &str,
     control: &SyncControl,
 ) -> Result<RemoteSyncResult, CliplyError> {
@@ -391,7 +390,7 @@ fn export_remote_snapshot(
 }
 
 fn import_remote_snapshots(
-    app: &AppHandle,
+    app: &AppContext,
     password: &str,
     only_new_snapshots: bool,
     control: &SyncControl,
@@ -411,7 +410,7 @@ fn import_remote_snapshots(
             let bytes = provider.read(path)?;
             sync_package_service::import_sync_package_bytes(app, &bytes, password)
         },
-        || download_missing_image_blobs(app, provider.as_ref(), &connection, password),
+        || download_missing_image_blobs(app, provider.as_ref(), &connection, password, control),
     )?;
 
     let synced_at = current_timestamp()?;
@@ -547,7 +546,7 @@ fn write_device_marker(
 }
 
 fn upload_pending_image_blobs(
-    app: &AppHandle,
+    app: &AppContext,
     provider: &dyn SyncStorageProvider,
     connection: &Connection,
     password: &str,
@@ -578,32 +577,40 @@ fn upload_pending_image_blobs(
 }
 
 fn download_missing_image_blobs(
-    app: &AppHandle,
+    app: &AppContext,
     provider: &dyn SyncStorageProvider,
     connection: &Connection,
     password: &str,
+    control: &SyncControl,
 ) -> Result<usize, CliplyError> {
-    let blobs = sync_blob_service::load_missing_local_blobs(connection)?;
-    let mut downloaded = 0;
-
-    for blob in blobs {
-        let Some(remote_path) = blob.remote_path.as_deref() else {
-            continue;
-        };
-        if !provider.exists(remote_path)? {
-            logger::error(
-                app,
-                "image_sync_blob_missing_remote",
-                format!("blob_id={} remote_path={remote_path}", blob.id),
-            );
-            continue;
-        }
-
-        let bytes = provider.read(remote_path)?;
-        let (envelope, plaintext) =
-            sync_blob_service::decrypt_remote_blob_envelope(&bytes, password)?;
-        sync_blob_service::write_downloaded_blob(app, connection, &blob, &envelope, &plaintext)?;
-        downloaded += 1;
+    let recovery = sync_blob_service::recover_missing_local_blobs(
+        connection,
+        || control.check(),
+        |blob| {
+            let Some(remote_path) = blob.remote_path.as_deref() else {
+                return Ok(false);
+            };
+            if !provider.exists(remote_path)? {
+                return Ok(false);
+            }
+            let bytes = provider.read(remote_path)?;
+            let (envelope, plaintext) =
+                sync_blob_service::decrypt_remote_blob_envelope(&bytes, password)?;
+            control.check()?;
+            sync_blob_service::write_downloaded_blob(app, connection, blob, &envelope, &plaintext)?;
+            Ok(true)
+        },
+    )?;
+    let downloaded = recovery.downloaded;
+    if recovery.failed > 0 || recovery.unavailable > 0 {
+        logger::error(
+            app,
+            "image_sync_blobs_deferred",
+            format!(
+                "failed={} unavailable={}",
+                recovery.failed, recovery.unavailable
+            ),
+        );
     }
 
     if downloaded > 0 {
@@ -629,7 +636,7 @@ fn list_snapshot_paths(provider: &dyn SyncStorageProvider) -> Result<Vec<String>
 }
 
 fn build_remote_sync_status(
-    app: &AppHandle,
+    app: &AppContext,
     connection: &Connection,
     provider: SyncProviderConfig,
     manifest_exists: bool,
@@ -722,7 +729,10 @@ fn redact_provider_password(config: SyncProviderConfig) -> SyncProviderConfig {
     }
 }
 
-fn resolve_sync_password(app: &AppHandle, password: Option<String>) -> Result<String, CliplyError> {
+fn resolve_sync_password(
+    app: &AppContext,
+    password: Option<String>,
+) -> Result<String, CliplyError> {
     if let Some(password) = password.filter(|value| !value.trim().is_empty()) {
         return Ok(password);
     }
@@ -787,26 +797,11 @@ fn auto_sync_is_due(connection: &Connection, interval_minutes: u64) -> Result<bo
         >= Duration::minutes(normalize_auto_sync_interval(interval_minutes) as i64))
 }
 
-fn record_remote_sync_error(app: &AppHandle, error: &CliplyError) -> Result<(), CliplyError> {
+fn record_remote_sync_error(app: &AppContext, error: &CliplyError) -> Result<(), CliplyError> {
     let connection = database_service::acquire(app)?;
     set_sync_state_value(&connection, LAST_STATUS_KEY, "error")?;
     set_sync_state_value(&connection, LAST_ERROR_KEY, &error.to_string())?;
     Ok(())
-}
-
-fn cache_provider_config(
-    connection: &Connection,
-    config: &SyncProviderConfig,
-) -> Result<(), CliplyError> {
-    let key = match config {
-        SyncProviderConfig::LocalFolder { .. } => LOCAL_FOLDER_CONFIG_KEY,
-        SyncProviderConfig::Webdav { .. } => WEBDAV_CONFIG_KEY,
-        SyncProviderConfig::Ftp { .. } => FTP_CONFIG_KEY,
-        SyncProviderConfig::Disabled
-        | SyncProviderConfig::Sftp { .. }
-        | SyncProviderConfig::S3 { .. } => return Ok(()),
-    };
-    set_json_state_value(connection, key, config)
 }
 
 fn get_saved_provider_configs(
@@ -833,92 +828,14 @@ fn get_saved_provider_configs(
     Ok(configs)
 }
 
-fn merge_saved_provider_password(
-    connection: &Connection,
-    config: SyncProviderConfig,
-) -> Result<SyncProviderConfig, CliplyError> {
-    match config {
-        SyncProviderConfig::Webdav {
-            url,
-            username,
-            password,
-            remote_path,
-        } if password.is_empty() => Ok(SyncProviderConfig::Webdav {
-            url,
-            username,
-            password: saved_provider_password(connection, "webdav")?.unwrap_or_default(),
-            remote_path,
-        }),
-        SyncProviderConfig::Ftp {
-            host,
-            port,
-            username,
-            password,
-            secure,
-            remote_path,
-        } if password.is_empty() => Ok(SyncProviderConfig::Ftp {
-            host,
-            port,
-            username,
-            password: saved_provider_password(connection, "ftp")?.unwrap_or_default(),
-            secure,
-            remote_path,
-        }),
-        config => Ok(config),
-    }
-}
-
-fn saved_provider_password(
-    connection: &Connection,
-    expected_type: &str,
-) -> Result<Option<String>, CliplyError> {
-    let active = get_provider_config_from_connection(connection)?;
-    if provider_type_matches(&active, expected_type) {
-        if let Some(password) = provider_password(&active).filter(|value| !value.is_empty()) {
-            return Ok(Some(password.to_string()));
-        }
-    }
-
-    let key = match expected_type {
-        "webdav" => WEBDAV_CONFIG_KEY,
-        "ftp" => FTP_CONFIG_KEY,
-        _ => return Ok(None),
-    };
-    let cached = get_cached_provider_config(connection, key, expected_type)?;
-    Ok(cached
-        .as_ref()
-        .and_then(provider_password)
-        .filter(|value| !value.is_empty())
-        .map(ToString::to_string))
-}
-
-fn provider_type_matches(config: &SyncProviderConfig, expected_type: &str) -> bool {
-    matches!(
-        (config, expected_type),
-        (SyncProviderConfig::Webdav { .. }, "webdav") | (SyncProviderConfig::Ftp { .. }, "ftp")
-    )
-}
-
-fn provider_password(config: &SyncProviderConfig) -> Option<&str> {
-    match config {
-        SyncProviderConfig::Webdav { password, .. } | SyncProviderConfig::Ftp { password, .. } => {
-            Some(password)
-        }
-        _ => None,
-    }
-}
-
 fn get_cached_provider_config(
     connection: &Connection,
     key: &str,
     expected_type: &str,
 ) -> Result<Option<SyncProviderConfig>, CliplyError> {
-    let Some(value) = get_sync_state_value(connection, key)? else {
+    let Some(config) = credentials::load(connection, key)? else {
         return Ok(None);
     };
-
-    let config: SyncProviderConfig = serde_json::from_str(&value)
-        .map_err(|error| CliplyError::Sync(format!("同步方式缓存配置无效: {error}")))?;
     let matches_type = matches!(
         (&config, expected_type),
         (SyncProviderConfig::LocalFolder { .. }, "local-folder")
@@ -1013,22 +930,7 @@ fn validate_provider_config(config: &SyncProviderConfig) -> Result<(), CliplyErr
 fn get_provider_config_from_connection(
     connection: &Connection,
 ) -> Result<SyncProviderConfig, CliplyError> {
-    let raw = get_sync_state_value(connection, CONFIG_KEY)?;
-    match raw {
-        Some(value) => serde_json::from_str(&value)
-            .map_err(|error| CliplyError::Sync(format!("同步方式配置无效: {error}"))),
-        None => Ok(SyncProviderConfig::Disabled),
-    }
-}
-
-fn set_json_state_value<T: Serialize>(
-    connection: &Connection,
-    key: &str,
-    value: &T,
-) -> Result<(), CliplyError> {
-    let value = serde_json::to_string(value)
-        .map_err(|error| CliplyError::Sync(format!("同步配置序列化失败: {error}")))?;
-    set_sync_state_value(connection, key, &value)
+    Ok(credentials::load(connection, CONFIG_KEY)?.unwrap_or_default())
 }
 
 fn get_sync_state_value(connection: &Connection, key: &str) -> Result<Option<String>, CliplyError> {

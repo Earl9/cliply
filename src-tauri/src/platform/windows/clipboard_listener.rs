@@ -1,5 +1,6 @@
 use crate::error::CliplyError;
 use crate::logger;
+use crate::runtime::AppContext;
 use crate::services::clipboard_service;
 use std::ptr::null;
 use std::sync::{
@@ -8,7 +9,6 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
@@ -52,7 +52,7 @@ static LISTENER: OnceLock<Mutex<Option<ListenerHandle>>> = OnceLock::new();
 static CHANGE_SENDER: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
 static SUPPRESS_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
-pub fn start_listener(app: AppHandle) -> Result<(), CliplyError> {
+pub fn start_listener(app: AppContext) -> Result<(), CliplyError> {
     let listener_slot = LISTENER.get_or_init(|| Mutex::new(None));
     let mut listener = listener_slot
         .lock()
@@ -76,8 +76,8 @@ pub fn start_listener(app: AppHandle) -> Result<(), CliplyError> {
                 drain_pending_clipboard_events(&change_rx);
 
                 match ingest_current_clipboard_with_retry(&worker_app) {
-                    Ok(Some(item)) => {
-                        let _ = worker_app.emit("clipboard-item-upserted", item);
+                    Ok(Some(_)) => {
+                        worker_app.publish(crate::runtime::AppEvent::ClipboardItemsChanged);
                         logger::info(&worker_app, "clipboard_ingest", "stored item");
                     }
                     Ok(None) => {}
@@ -85,7 +85,9 @@ pub fn start_listener(app: AppHandle) -> Result<(), CliplyError> {
                         logger::error(&worker_app, "clipboard_ingest_failed", &error);
                         if last_error_emitted_at.elapsed() >= Duration::from_secs(5) {
                             last_error_emitted_at = Instant::now();
-                            let _ = worker_app.emit("cliply-error", "剪贴板读取失败，请稍后重试");
+                            worker_app.publish(crate::runtime::AppEvent::Error(
+                                "剪贴板读取失败，请稍后重试".into(),
+                            ));
                         }
                     }
                 }
@@ -153,7 +155,7 @@ fn drain_pending_clipboard_events(change_rx: &Receiver<()>) {
 }
 
 fn ingest_current_clipboard_with_retry(
-    app: &AppHandle,
+    app: &AppContext,
 ) -> Result<Option<crate::models::clipboard_item::ClipboardItemDto>, CliplyError> {
     let retry_delays = [
         Duration::from_millis(120),

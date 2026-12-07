@@ -78,7 +78,7 @@ describe("E1 store 细粒度更新", () => {
     repository.getClipboardItemDetail.mockResolvedValue(null);
     settingsRepo.getCliplySettings.mockResolvedValue(defaultSettingsState);
 
-    render(<AppWindow />);
+    render(<AppWindow initialPresentation="manager" />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();

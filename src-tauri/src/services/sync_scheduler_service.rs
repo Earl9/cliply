@@ -1,11 +1,11 @@
 use crate::error::CliplyError;
 use crate::logger;
+use crate::runtime::AppContext;
 use crate::services::remote_sync_service;
 use crate::services::sync_control::SyncCancellation;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
 
 const INITIAL_DELAY: Duration = Duration::from_secs(20);
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
@@ -78,7 +78,9 @@ impl Drop for AutoSyncSchedulerShutdown {
     }
 }
 
-pub fn start_auto_sync_scheduler(app: AppHandle) -> Result<AutoSyncSchedulerShutdown, CliplyError> {
+pub fn start_auto_sync_scheduler(
+    app: AppContext,
+) -> Result<AutoSyncSchedulerShutdown, CliplyError> {
     let signal = Arc::new(SchedulerSignal::new());
     let thread_signal = Arc::clone(&signal);
     let worker = thread::Builder::new()
@@ -109,8 +111,8 @@ pub fn start_auto_sync_scheduler(app: AppHandle) -> Result<AutoSyncSchedulerShut
                                 result.snapshot_count
                             ),
                         );
-                        let _ = app.emit("clipboard-items-changed", ());
-                        let _ = app.emit("remote-sync-status-changed", ());
+                        app.publish(crate::runtime::AppEvent::ClipboardItemsChanged);
+                        app.publish(crate::runtime::AppEvent::RemoteSyncStatusChanged);
                     }
                     Ok(None) => {
                         consecutive_failures = 0;
@@ -129,7 +131,7 @@ pub fn start_auto_sync_scheduler(app: AppHandle) -> Result<AutoSyncSchedulerShut
                             );
                             last_error_message = message;
                         }
-                        let _ = app.emit("remote-sync-status-changed", ());
+                        app.publish(crate::runtime::AppEvent::RemoteSyncStatusChanged);
                     }
                 }
 

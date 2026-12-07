@@ -1,3 +1,4 @@
+import type { WindowPresentation } from "@/lib/windowAdapter";
 import {
   DEFAULT_AUTO_THEME_SETTINGS,
   type CliplyAutoThemeSettings,
@@ -9,6 +10,7 @@ export type CliplySettings = {
   pauseMonitoring: boolean;
   launchAtStartup: boolean;
   startMinimized: boolean;
+  defaultWindowPresentation: WindowPresentation;
   focusSearchOnOpen: boolean;
   closeAfterPaste: boolean;
   imagePasteFileFallback: boolean;
@@ -59,6 +61,7 @@ export const defaultSettingsState: CliplySettings = {
   pauseMonitoring: false,
   launchAtStartup: false,
   startMinimized: false,
+  defaultWindowPresentation: "quick",
   focusSearchOnOpen: true,
   closeAfterPaste: true,
   imagePasteFileFallback: true,
@@ -67,10 +70,10 @@ export const defaultSettingsState: CliplySettings = {
   saveHtml: true,
   saveSensitive: false,
   ignoreApps: ["1Password", "Bitwarden", "KeePass", "KeePassXC", "Windows Credential Manager"],
-  globalShortcut: "Ctrl+Shift+V",
+  globalShortcut: "Ctrl+V",
   theme: "light",
-  themeName: "jade-mist",
-  accentColor: "#3BA97C",
+  themeName: "t3-code",
+  accentColor: "#1B4ED8",
   autoTheme: DEFAULT_AUTO_THEME_SETTINGS,
   imageSync: {
     mode: "metadata-only",

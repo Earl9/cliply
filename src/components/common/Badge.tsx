@@ -9,11 +9,10 @@ type BadgeProps = {
   className?: string;
 };
 
-// Quiet status labels: tone lives in the text color only, no filled chip.
 const toneClass: Record<BadgeTone, string> = {
   neutral: "text-[color:var(--cliply-muted)]",
-  accent: "text-[color:var(--cliply-accent)]",
-  teal: "text-[color:var(--cliply-info)]",
+  accent: "text-[color:var(--cliply-accent-on-soft)]",
+  teal: "text-[color:var(--cliply-success)]",
   amber: "text-[color:var(--cliply-warning)]",
   rose: "text-[color:var(--cliply-danger)]",
 };
@@ -23,7 +22,7 @@ export function Badge({ children, tone = "neutral", className }: BadgeProps) {
     <span
       data-tone={tone}
       className={clsx(
-        "cliply-badge inline-flex items-center text-xs",
+        "cliply-badge inline-flex items-center text-[11.5px] font-medium",
         toneClass[tone],
         className,
       )}

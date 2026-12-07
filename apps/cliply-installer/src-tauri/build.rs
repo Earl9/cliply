@@ -3,10 +3,15 @@ fn main() {
     println!("cargo:rerun-if-changed=payload/cliply.exe.gz");
     println!("cargo:rerun-if-changed=payload/cliply.ico");
     println!("cargo:rerun-if-env-changed=CLIPLY_INSTALLER_TEST_MANIFEST");
+    println!("cargo:rustc-check-cfg=cfg(cliply_installer_test)");
+    let test_mode = std::env::var("CLIPLY_INSTALLER_TEST_MANIFEST").as_deref() == Ok("1");
+    if test_mode {
+        println!("cargo:rustc-cfg=cliply_installer_test");
+    }
 
     #[cfg(windows)]
     {
-        let execution_level = if std::env::var_os("CLIPLY_INSTALLER_TEST_MANIFEST").is_some() {
+        let execution_level = if test_mode {
             "asInvoker"
         } else {
             "requireAdministrator"
@@ -33,14 +38,25 @@ fn main() {
       />
     </dependentAssembly>
   </dependency>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+    <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+  </windowsSettings></application>
 </assembly>
 "#
         );
-        let windows = tauri_build::WindowsAttributes::new().app_manifest(&manifest);
-        let attrs = tauri_build::Attributes::new().windows_attributes(windows);
-        tauri_build::try_build(attrs).expect("failed to run tauri build script");
+        let mut resource = winres::WindowsResource::new();
+        if let Some(rc) = std::env::var_os("RC") {
+            if let Some(directory) = std::path::Path::new(&rc).parent() {
+                resource.set_toolkit_path(&directory.to_string_lossy());
+            }
+        }
+        resource
+            .set_icon("icons/icon.ico")
+            .set_manifest(&manifest)
+            .set("ProductName", "Cliply")
+            .set("FileDescription", "Cliply 安装程序")
+            .compile()
+            .expect("无法编译安装程序 Windows 资源");
     }
-
-    #[cfg(not(windows))]
-    tauri_build::build();
 }

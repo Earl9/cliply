@@ -1,10 +1,10 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use crate::{platform, services::database_service};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
 use time::OffsetDateTime;
 
 const SYNC_PASSWORD_KEY: &str = "remote_sync_password_protected";
@@ -19,7 +19,7 @@ pub struct SyncPasswordStatus {
 }
 
 pub fn save_sync_password(
-    app: &AppHandle,
+    app: &AppContext,
     password: &str,
 ) -> Result<SyncPasswordStatus, CliplyError> {
     if password.trim().is_empty() {
@@ -38,7 +38,7 @@ pub fn save_sync_password(
     })
 }
 
-pub fn clear_sync_password(app: &AppHandle) -> Result<SyncPasswordStatus, CliplyError> {
+pub fn clear_sync_password(app: &AppContext) -> Result<SyncPasswordStatus, CliplyError> {
     let connection = database_service::acquire(app)?;
     connection.execute(
         "DELETE FROM sync_state WHERE key IN (?1, ?2)",
@@ -50,7 +50,7 @@ pub fn clear_sync_password(app: &AppHandle) -> Result<SyncPasswordStatus, Cliply
     })
 }
 
-pub fn get_sync_password_status(app: &AppHandle) -> Result<SyncPasswordStatus, CliplyError> {
+pub fn get_sync_password_status(app: &AppContext) -> Result<SyncPasswordStatus, CliplyError> {
     let connection = database_service::acquire(app)?;
     let saved = get_sync_state_value(&connection, SYNC_PASSWORD_KEY)?.is_some();
     Ok(SyncPasswordStatus {
@@ -59,7 +59,7 @@ pub fn get_sync_password_status(app: &AppHandle) -> Result<SyncPasswordStatus, C
     })
 }
 
-pub fn load_sync_password(app: &AppHandle) -> Result<Option<String>, CliplyError> {
+pub fn load_sync_password(app: &AppContext) -> Result<Option<String>, CliplyError> {
     let connection = database_service::acquire(app)?;
     let Some(raw) = get_sync_state_value(&connection, SYNC_PASSWORD_KEY)? else {
         return Ok(None);

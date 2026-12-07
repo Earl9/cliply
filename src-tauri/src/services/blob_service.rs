@@ -1,6 +1,7 @@
 use crate::error::CliplyError;
 use crate::models::settings::CliplyImageSyncSettings;
 use crate::platform::ImageSnapshot;
+use crate::runtime::AppContext;
 use crate::services::hash_service;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
@@ -9,7 +10,6 @@ use std::fs;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Manager};
 use time::macros::format_description;
 use time::OffsetDateTime;
 
@@ -65,7 +65,7 @@ impl Drop for PendingBlobFiles {
 }
 
 pub fn store_image(
-    app: &AppHandle,
+    app: &AppContext,
     id: &str,
     image: &ImageSnapshot,
 ) -> Result<StoredImageBlob, CliplyError> {
@@ -126,7 +126,7 @@ fn store_image_in(
 }
 
 pub fn prepare_image_sync_blobs(
-    app: &AppHandle,
+    app: &AppContext,
     id: &str,
     original_path: &Path,
     original_size_bytes: i64,
@@ -196,11 +196,8 @@ fn prepare_image_sync_blobs_in(
     Ok(blobs)
 }
 
-fn blob_dir(app: &AppHandle, child: &str) -> Result<PathBuf, CliplyError> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| CliplyError::StorageUnavailable(error.to_string()))?;
+fn blob_dir(app: &AppContext, child: &str) -> Result<PathBuf, CliplyError> {
+    let app_data_dir = app.data_dir().to_path_buf();
     let dir = app_data_dir.join("blobs").join(child);
     fs::create_dir_all(&dir)?;
     Ok(dir)

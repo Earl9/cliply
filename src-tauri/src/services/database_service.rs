@@ -1,4 +1,5 @@
 use crate::error::CliplyError;
+use crate::runtime::AppContext;
 use crate::services::sync_service;
 use crate::{db, logger};
 use rusqlite::{params, Connection};
@@ -6,7 +7,6 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tauri::AppHandle;
 
 const INIT_MIGRATION: &str = include_str!("../db/migrations/001_init.sql");
 const FTS_MIGRATION: &str = include_str!("../db/migrations/002_fts.sql");
@@ -18,7 +18,7 @@ const SYNC_QUEUE_CLEANUP_MIGRATION: &str =
 const DATABASE_OPTIMIZE_STATE_KEY: &str = "database_last_optimized_at";
 const DATABASE_OPTIMIZE_INTERVAL_DAYS: i64 = 7;
 
-pub fn initialize(app: &AppHandle) -> Result<(), CliplyError> {
+pub fn initialize(app: &AppContext) -> Result<(), CliplyError> {
     let connection = acquire(app)?;
     connection.execute_batch(INIT_MIGRATION)?;
     connection.execute_batch(FTS_MIGRATION)?;
@@ -131,6 +131,15 @@ fn migrate_default_theme(connection: &Connection) -> Result<(), CliplyError> {
         Some("\"jade-mist\""),
         "\"#3BA97C\"",
     )?;
+    // Adopt the T3 Code–inspired neutral zinc/obsidian + cobalt default theme.
+    migrate_default_accent(
+        connection,
+        "theme_default_migrated_v6",
+        Some("\"jade-mist\""),
+        "\"#3BA97C\"",
+        Some("\"t3-code\""),
+        "\"#1B4ED8\"",
+    )?;
     Ok(())
 }
 
@@ -195,7 +204,7 @@ fn migrate_default_accent(
 /// 是纯重复成本：SQLite 连接可以安全地在同一进程内复用，pragma 也是
 /// 逐连接的持久设置。这里用一个按数据库文件路径分桶的小连接池，
 /// 借出时从桶里取，归还时放回；桶空或已满时才真正 open / close。
-pub fn acquire(app: &AppHandle) -> Result<PooledConnection, CliplyError> {
+pub fn acquire(app: &AppContext) -> Result<PooledConnection, CliplyError> {
     let path = db::database_path(app)?;
     acquire_at_path(&path)
 }
@@ -640,15 +649,15 @@ mod tests {
     }
 
     #[test]
-    fn untouched_coral_default_is_migrated_to_the_shared_jade_default() {
+    fn untouched_coral_default_is_migrated_to_the_shared_t3_default() {
         let connection = theme_migration_settings();
         store_setting(&connection, "theme_name", "\"coral-pulse\"");
         store_setting(&connection, "accent_color", "\"#FF6257\"");
 
         migrate_default_theme(&connection).expect("theme migration should run");
 
-        assert_eq!(read_setting(&connection, "theme_name"), "\"jade-mist\"");
-        assert_eq!(read_setting(&connection, "accent_color"), "\"#3BA97C\"");
+        assert_eq!(read_setting(&connection, "theme_name"), "\"t3-code\"");
+        assert_eq!(read_setting(&connection, "accent_color"), "\"#1B4ED8\"");
     }
 
     #[test]

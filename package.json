@@ -4,17 +4,21 @@
   "version": "0.4.1-beta.14",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "lint": "npm run typecheck",
-    "typecheck": "tsc -b --pretty false",
-    "test": "vitest run",
-    "build": "tsc -b && vite build",
-    "build:installer": "powershell -ExecutionPolicy Bypass -File scripts/build-modern-installer.ps1",
-    "build:modern-installer": "powershell -ExecutionPolicy Bypass -File scripts/build-modern-installer-app.ps1",
-    "build:tauri-nsis": "tauri build --bundles nsis",
-    "build:msi": "tauri build --bundles msi",
-    "preview": "vite preview",
-    "tauri": "tauri"
+    "dev": "cargo run --manifest-path src-tauri/Cargo.toml",
+    "lint": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings",
+    "check": "cargo check --manifest-path src-tauri/Cargo.toml --locked",
+    "typecheck": "npm run check",
+    "format:check": "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
+    "build": "cargo build --manifest-path src-tauri/Cargo.toml --release --locked",
+    "build:installer": "powershell -ExecutionPolicy Bypass -File scripts/build-modern-installer-app.ps1",
+    "build:modern-installer": "npm run build:installer",
+    "legacy:dev": "vite",
+    "legacy:lint": "eslint src apps/cliply-installer/src --max-warnings 0",
+    "legacy:typecheck": "tsc -b --pretty false",
+    "legacy:test": "node --test scripts/tauri-frontend-config.test.mjs && vitest run",
+    "legacy:build": "tsc -b && vite build",
+    "signer": "tauri signer"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",
@@ -27,6 +31,7 @@
     "react-dom": "^19.2.5"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.2.4",
     "@tauri-apps/cli": "^2.11.0",
     "@testing-library/dom": "^10.4.2",
@@ -36,9 +41,13 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
+    "eslint": "^10.14.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^16.5.0",
     "jsdom": "^29.1.1",
     "tailwindcss": "^4.2.4",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.1",
     "vite": "^8.0.10",
     "vitest": "^5.0.1"
   }

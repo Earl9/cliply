@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
+import { version as packageVersion } from "../../package.json";
 
 export const CLIPLY_GITHUB_PAGE_URL = "https://github.com/Earl9/cliply";
 export const CLIPLY_RELEASE_PAGE_URL = `${CLIPLY_GITHUB_PAGE_URL}/releases/latest`;
@@ -16,6 +17,7 @@ export type CliplyUpdateInfo = {
     name: string;
     url: string;
     sha256: string;
+    signature: string;
   };
 };
 
@@ -27,6 +29,7 @@ type ModernInstallerManifest = {
   name?: string;
   url?: string;
   sha256?: string;
+  signature?: string;
 };
 
 type CliplyUpdateManifest = {
@@ -50,10 +53,22 @@ type ModernInstallerDownloadResult = {
   sizeBytes: number;
 };
 
-let pendingUpdate: CliplyUpdateInfo | null = null;
-let downloadedInstallerPath: string | null = null;
+type PendingUpdate = { info: CliplyUpdateInfo; installerPath: string | null };
 
-export async function checkCliplyUpdate(): Promise<CliplyUpdateInfo | null> {
+let pendingUpdate: PendingUpdate | null = null;
+let checkingUpdate: Promise<CliplyUpdateInfo | null> | null = null;
+
+export function checkCliplyUpdate(): Promise<CliplyUpdateInfo | null> {
+  checkingUpdate ??= refreshPendingUpdate()
+    .catch((error: unknown) => {
+      pendingUpdate = null;
+      throw error;
+    })
+    .finally(() => { checkingUpdate = null; });
+  return checkingUpdate;
+}
+
+async function refreshPendingUpdate(): Promise<CliplyUpdateInfo | null> {
   const currentVersion = await getCurrentVersion();
   const manifest = await fetchUpdateManifest();
   const installer = getModernInstallerManifest(manifest);
@@ -64,43 +79,59 @@ export async function checkCliplyUpdate(): Promise<CliplyUpdateInfo | null> {
 
   if (compareSemver(currentVersion, latestVersion) >= 0) {
     pendingUpdate = null;
-    downloadedInstallerPath = null;
     return null;
   }
 
-  pendingUpdate = {
+  const info: CliplyUpdateInfo = {
     currentVersion,
     version: latestVersion,
     date: installer?.published_at ?? installer?.pub_date ?? manifest.published_at ?? manifest.pub_date,
     body: installer?.notes ?? manifest.notes,
     installer: normalizeModernInstaller(manifest),
   };
-  downloadedInstallerPath = null;
+  if (pendingUpdate && sameInstaller(pendingUpdate.info, info)) {
+    pendingUpdate.info = info;
+  } else {
+    pendingUpdate = { info, installerPath: null };
+  }
+  return info;
+}
+
+function sameInstaller(left: CliplyUpdateInfo, right: CliplyUpdateInfo) {
+  return left.currentVersion === right.currentVersion && left.version === right.version
+    && left.installer.name === right.installer.name && left.installer.url === right.installer.url
+    && left.installer.sha256 === right.installer.sha256 && left.installer.signature === right.installer.signature;
+}
+
+function requireCurrentUpdate(selected?: CliplyUpdateInfo): PendingUpdate {
+  if (!pendingUpdate) {
+    throw new Error("未获取到更新信息。请先检查更新。");
+  }
+  if (selected && !sameInstaller(selected, pendingUpdate.info)) {
+    throw new Error("更新包已变更，请重新检查更新。");
+  }
   return pendingUpdate;
 }
 
 export async function downloadCliplyUpdate(
   onProgress?: (progress: number | null) => void,
+  selected?: CliplyUpdateInfo,
 ): Promise<void> {
-  if (!pendingUpdate) {
-    const update = await checkCliplyUpdate();
-    if (!update) {
+  if (checkingUpdate || !pendingUpdate) {
+    if (!(await checkCliplyUpdate())) {
       throw new Error("当前版本已是最新版本。");
     }
   }
+  const pending = requireCurrentUpdate(selected);
+  const update = pending.info;
 
   if (!isTauri()) {
     for (const progress of [0.18, 0.42, 0.74, 1]) {
       onProgress?.(progress);
       await new Promise((resolve) => window.setTimeout(resolve, 120));
     }
-    downloadedInstallerPath = "browser-mock-modern-installer.exe";
+    pending.installerPath = "browser-mock-modern-installer.exe";
     return;
-  }
-
-  const update = pendingUpdate;
-  if (!update) {
-    throw new Error("当前版本已是最新版本。");
   }
 
   const unlisten = await listen<DownloadProgressEvent>(
@@ -120,24 +151,24 @@ export async function downloadCliplyUpdate(
       request: {
         url: update.installer.url,
         sha256: update.installer.sha256,
+        signature: update.installer.signature,
         fileName: update.installer.name,
       },
     });
-    downloadedInstallerPath = result.path;
+    pending.installerPath = result.path;
     onProgress?.(1);
   } catch (error) {
-    downloadedInstallerPath = null;
-    throw new Error(errorMessage(error, "更新包校验失败"));
+    pending.installerPath = null;
+    throw new Error(errorMessage(error, "更新包校验失败"), { cause: error });
   } finally {
     unlisten();
   }
 }
 
-export async function launchModernUpdateInstaller(): Promise<void> {
-  if (!pendingUpdate) {
-    throw new Error("未获取到更新信息。请先检查更新。");
-  }
-  if (!downloadedInstallerPath) {
+export async function launchModernUpdateInstaller(selected?: CliplyUpdateInfo): Promise<void> {
+  if (checkingUpdate) await checkingUpdate;
+  const pending = requireCurrentUpdate(selected);
+  if (!pending.installerPath) {
     throw new Error("更新包尚未下载。");
   }
 
@@ -148,16 +179,22 @@ export async function launchModernUpdateInstaller(): Promise<void> {
 
   try {
     const installDir = await invoke<string>("get_current_install_dir");
+    if (checkingUpdate) await checkingUpdate;
+    if (requireCurrentUpdate(pending.info) !== pending || !pending.installerPath) {
+      throw new Error("更新包已变更，请重新检查更新。");
+    }
     await invoke<void>("launch_modern_update_installer", {
       request: {
-        installerPath: downloadedInstallerPath,
+        installerPath: pending.installerPath,
         installDir,
-        sourceVersion: pendingUpdate.currentVersion,
-        targetVersion: pendingUpdate.version,
+        sourceVersion: pending.info.currentVersion,
+        targetVersion: pending.info.version,
       },
     });
   } catch (error) {
-    await logUpdateInstallFailed(pendingUpdate.version).catch(() => {});
+    await logUpdateInstallFailed(pending.info.version).catch(() => {
+      console.warn("未能写入更新安装失败日志");
+    });
     throw error;
   }
 }
@@ -185,7 +222,7 @@ async function fetchUpdateManifest(): Promise<CliplyUpdateManifest> {
     try {
       return await invoke<CliplyUpdateManifest>("fetch_cliply_update_manifest");
     } catch (error) {
-      throw new Error(errorMessage(error, "无法检查更新。请检查网络连接后重试。"));
+      throw new Error(errorMessage(error, "无法检查更新。请检查网络连接后重试。"), { cause: error });
     }
   }
 
@@ -198,7 +235,7 @@ async function fetchUpdateManifest(): Promise<CliplyUpdateManifest> {
 
 async function getCurrentVersion(): Promise<string> {
   if (!isTauri()) {
-    return "0.4.1-beta.13";
+    return packageVersion;
   }
   return getVersion();
 }
@@ -207,6 +244,9 @@ function normalizeModernInstaller(manifest: CliplyUpdateManifest): CliplyUpdateI
   const installer = getModernInstallerManifest(manifest);
   if (!installer?.url || !installer.sha256) {
     throw new Error("更新清单中缺少安装程序信息。");
+  }
+  if (typeof installer.signature !== "string" || !installer.signature.trim()) {
+    throw new Error("更新包缺少发布者签名，已停止自动安装。旧版无签名清单不受支持，请前往官方发布页。");
   }
   const name = installer.name || fileNameFromUrl(installer.url);
   if (!name.toLowerCase().endsWith("-modern-installer.exe")) {
@@ -217,6 +257,7 @@ function normalizeModernInstaller(manifest: CliplyUpdateManifest): CliplyUpdateI
     name,
     url: installer.url,
     sha256: installer.sha256.trim().toLowerCase(),
+    signature: installer.signature.trim(),
   };
 }
 

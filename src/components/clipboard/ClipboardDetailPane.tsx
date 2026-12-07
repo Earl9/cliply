@@ -43,49 +43,47 @@ function ClipboardDetailPaneComponent({
 
   return (
     <section
-      className="cliply-detail-pane grid min-h-0 min-w-0 grid-rows-[48px_minmax(0,1fr)_auto]"
+      className="cliply-detail-pane grid min-h-0 min-w-0 grid-rows-[44px_minmax(0,1fr)_auto]"
       onContextMenu={(event) => onContextMenu(event, item)}
     >
-      <header className="cliply-detail-header flex h-12 shrink-0 items-center justify-between gap-3 px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="cliply-detail-type-icon grid size-7 shrink-0 place-items-center rounded-md">
-            <TypeIcon className="size-4" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="min-w-0 truncate text-[13.5px] font-semibold text-[color:var(--cliply-text)]">
+      <header className="cliply-detail-header flex h-11 shrink-0 items-center justify-between gap-3 px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <TypeIcon className="size-4 shrink-0 text-[color:var(--cliply-muted)]" strokeWidth={1.75} />
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h2 className="min-w-0 truncate text-[13px] font-medium text-[color:var(--cliply-text)]">
               {item ? item.title : "内容详情"}
             </h2>
             {item ? (
-              <p className="cliply-caption mt-0.5 truncate text-[10.5px] text-[color:var(--cliply-faint)]">
+              <span className="cliply-caption hidden shrink-0 truncate text-[11px] tabular-nums text-[color:var(--cliply-muted)] sm:inline">
                 {typeLabels[item.type]} · {item.sourceApp} · {formatFullCopiedTime(item.copiedAt)}
-              </p>
+              </span>
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           {item?.isRedacted ? (
             <span
               title="敏感内容已隐藏"
               className="grid size-7 place-items-center text-[color:var(--cliply-warning)]"
             >
-              <ShieldAlert className="size-4" />
+              <ShieldAlert className="size-3.5" strokeWidth={1.75} />
             </span>
           ) : null}
           {item?.isPinned ? (
             <span
               title="已固定"
-              className="grid size-7 place-items-center text-[color:var(--cliply-accent)]"
+              className="grid size-7 place-items-center text-[color:var(--cliply-accent-on-soft)]"
             >
-              <Pin className="size-4 fill-current" />
+              <Pin className="size-3.5 fill-current" strokeWidth={1.75} />
             </span>
           ) : null}
           <IconButton
             label="更多"
-            className="size-8"
+            className="size-7"
             disabled={!item}
             onClick={(event) => onContextMenu(event, item)}
           >
-            <MoreHorizontal className="size-4" />
+            <MoreHorizontal className="size-4" strokeWidth={1.75} />
           </IconButton>
         </div>
       </header>

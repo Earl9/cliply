@@ -1,114 +1,105 @@
+use crate::error::CliplyError;
+use crate::runtime::{AppContext, UiAction};
 use crate::services::settings_service;
-use tauri::{
-    image::Image,
-    menu::{Menu, MenuBuilder},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter,
+use std::sync::mpsc;
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
 
-const TRAY_ID: &str = "cliply-main-tray";
-const MENU_OPEN: &str = "open";
-const MENU_TOGGLE_MONITORING: &str = "toggle_monitoring";
-const MENU_CLEAR_HISTORY: &str = "clear_history";
-const MENU_SETTINGS: &str = "settings";
-const MENU_ABOUT: &str = "about";
-const MENU_EXIT: &str = "exit";
+pub struct NativeTray {
+    tray: TrayIcon,
+    monitoring: MenuItem,
+}
 
-pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    let menu = build_tray_menu(app)?;
-    let icon = load_tray_icon();
+impl NativeTray {
+    pub fn new(app: &AppContext) -> Result<Self, String> {
+        let paused = settings_service::is_monitoring_paused(app);
+        let monitoring =
+            MenuItem::with_id("toggle_monitoring", monitoring_label(paused), true, None);
+        let menu = Menu::with_items(&[
+            &MenuItem::with_id("quick", "快速粘贴", true, None),
+            &MenuItem::with_id("open", "历史管理", true, None),
+            &PredefinedMenuItem::separator(),
+            &monitoring,
+            &MenuItem::with_id("clear_history", "清空未固定记录", true, None),
+            &MenuItem::with_id("settings", "设置", true, None),
+            &MenuItem::with_id("about", "关于 Cliply", true, None),
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id("exit", "退出", true, None),
+        ])
+        .map_err(|error| error.to_string())?;
+        let image = image::load_from_memory(include_bytes!("../icons/tray-32.png"))
+            .map_err(|error| error.to_string())?
+            .into_rgba8();
+        let (width, height) = image.dimensions();
+        let icon =
+            Icon::from_rgba(image.into_raw(), width, height).map_err(|error| error.to_string())?;
+        let tray = TrayIconBuilder::new()
+            .with_id("cliply-main-tray")
+            .with_icon(icon)
+            .with_tooltip(tooltip(paused))
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+        Ok(Self { tray, monitoring })
+    }
 
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .tooltip(tray_tooltip(app))
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+    pub fn refresh(&mut self, paused: bool) -> Result<(), String> {
+        self.monitoring.set_text(monitoring_label(paused));
+        self.tray
+            .set_tooltip(Some(tooltip(paused)))
+            .map_err(|error| error.to_string())
+    }
+}
+
+pub fn set_event_handlers(actions: mpsc::Sender<UiAction>) {
+    let click_actions = actions.clone();
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        if matches!(
+            event,
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
-                let _ = crate::show_main_window(tray.app_handle());
             }
-        })
-        .on_menu_event(|app, event| {
-            let id = event.id().as_ref();
-            match id {
-                MENU_OPEN => {
-                    let _ = crate::show_main_window(app);
-                }
-                MENU_TOGGLE_MONITORING => {
-                    let paused = settings_service::is_monitoring_paused(app);
-                    let _ = settings_service::set_monitoring_paused(app, !paused);
-                    let _ = refresh_tray(app);
-                }
-                MENU_CLEAR_HISTORY => {
-                    let _ = app.emit("cliply-open-clear-history", ());
-                    let _ = crate::show_main_window(app);
-                }
-                MENU_SETTINGS => {
-                    let _ = app.emit("cliply-open-settings", ());
-                    let _ = crate::show_main_window(app);
-                }
-                MENU_ABOUT => {
-                    let _ = app.emit("cliply-open-about", ());
-                    let _ = crate::show_main_window(app);
-                }
-                MENU_EXIT => {
-                    app.exit(0);
-                }
-                _ => {}
-            }
-        })
-        .build(app)?;
-
-    Ok(())
+        ) {
+            let _ = click_actions.send(UiAction::ShowDefault);
+        }
+    }));
+    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        let action = match event.id.as_ref() {
+            "quick" => UiAction::ShowQuick,
+            "open" => UiAction::ShowManager,
+            "toggle_monitoring" => UiAction::ToggleMonitoring,
+            "clear_history" => UiAction::ClearHistory,
+            "settings" => UiAction::OpenSettings,
+            "about" => UiAction::OpenAbout,
+            "exit" => UiAction::Quit,
+            _ => return,
+        };
+        let _ = actions.send(action);
+    }));
 }
 
-pub fn refresh_tray(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        tray.set_menu(Some(build_tray_menu(app)?))?;
-        tray.set_tooltip(Some(tray_tooltip(app)))?;
-    }
-
-    Ok(())
+pub fn refresh_tray(app: &AppContext) -> Result<(), CliplyError> {
+    app.host()
+        .refresh_tray(settings_service::is_monitoring_paused(app))
 }
 
-fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let paused = settings_service::is_monitoring_paused(app);
-    let monitoring_label = if paused {
+fn monitoring_label(paused: bool) -> &'static str {
+    if paused {
         "恢复监听"
     } else {
         "暂停监听"
-    };
-
-    MenuBuilder::new(app)
-        .text(MENU_OPEN, "打开 Cliply")
-        .separator()
-        .text(MENU_TOGGLE_MONITORING, monitoring_label)
-        .text(MENU_CLEAR_HISTORY, "清空未固定记录")
-        .text(MENU_SETTINGS, "设置")
-        .text(MENU_ABOUT, "关于 Cliply")
-        .separator()
-        .text(MENU_EXIT, "退出")
-        .build()
-}
-
-fn tray_tooltip(app: &AppHandle) -> String {
-    if settings_service::is_monitoring_paused(app) {
-        "Cliply · 监听已暂停".to_string()
-    } else {
-        "Cliply · 剪贴板监听中".to_string()
     }
 }
 
-fn load_tray_icon() -> Image<'static> {
-    let icon = image::load_from_memory(include_bytes!("../icons/tray-32.png"))
-        .expect("valid Cliply tray icon")
-        .into_rgba8();
-    let (width, height) = icon.dimensions();
-
-    Image::new_owned(icon.into_raw(), width, height)
+fn tooltip(paused: bool) -> &'static str {
+    if paused {
+        "Cliply · 监听已暂停"
+    } else {
+        "Cliply · 剪贴板监听中"
+    }
 }

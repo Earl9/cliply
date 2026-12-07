@@ -1,23 +1,23 @@
 :root {
-  --cliply-accent: #3ba97c;
-  --cliply-accent-hover: #46b387;
-  --cliply-accent-active: #339a70;
-  --cliply-accent-soft: rgba(59, 169, 124, 0.1);
-  --cliply-success: #0f7a63;
-  --cliply-success-soft: rgba(22, 143, 115, 0.1);
+  --cliply-accent: #1b4ed8;
+  --cliply-accent-hover: #2457df;
+  --cliply-accent-active: #1640b8;
+  --cliply-accent-soft: rgba(27, 78, 216, 0.08);
+  --cliply-success: #0d7a5f;
+  --cliply-success-soft: rgba(13, 122, 95, 0.09);
   --cliply-danger: #c53b3b;
-  --cliply-danger-soft: rgba(217, 71, 71, 0.09);
-  --cliply-window: rgba(242, 246, 244, 0.62);
-  --cliply-chrome: rgba(255, 255, 255, 0.56);
-  --cliply-panel: rgba(255, 255, 255, 0.62);
-  --cliply-control: rgba(255, 255, 255, 0.76);
-  --cliply-control-hover: rgba(255, 255, 255, 0.92);
-  --cliply-border: rgba(90, 103, 110, 0.18);
-  --cliply-border-strong: rgba(72, 86, 94, 0.28);
-  --cliply-highlight: rgba(255, 255, 255, 0.78);
-  --cliply-text: #20272c;
-  --cliply-text-secondary: #56636b;
-  --cliply-muted: #66737a;
+  --cliply-danger-soft: rgba(197, 59, 59, 0.08);
+  --cliply-window: rgba(250, 250, 250, 0.72);
+  --cliply-chrome: rgba(252, 252, 252, 0.7);
+  --cliply-panel: rgba(255, 255, 255, 0.78);
+  --cliply-control: rgba(255, 255, 255, 0.88);
+  --cliply-control-hover: #ffffff;
+  --cliply-border: rgba(24, 24, 27, 0.1);
+  --cliply-border-strong: rgba(24, 24, 27, 0.2);
+  --cliply-highlight: rgba(255, 255, 255, 0.8);
+  --cliply-text: #18181b;
+  --cliply-text-secondary: #52525b;
+  --cliply-muted: #71717a;
   color: var(--cliply-text);
   background: transparent;
   color-scheme: light;
@@ -65,7 +65,7 @@ input {
 }
 
 ::selection {
-  background: rgba(59, 169, 124, 0.22);
+  background: rgba(27, 78, 216, 0.16);
   color: var(--cliply-text);
 }
 
@@ -84,10 +84,9 @@ input {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(24, 24, 27, 0.08);
   background: var(--cliply-window);
-  backdrop-filter: blur(30px) saturate(122%);
-  box-shadow: inset 0 1px 0 var(--cliply-highlight);
+  backdrop-filter: blur(28px) saturate(118%);
 }
 
 .titlebar {
@@ -98,8 +97,7 @@ input {
   padding-inline-start: 16px;
   border-bottom: 1px solid var(--cliply-border);
   background: var(--cliply-chrome);
-  backdrop-filter: blur(22px) saturate(118%);
-  box-shadow: inset 0 1px 0 var(--cliply-highlight);
+  backdrop-filter: blur(20px) saturate(114%);
   user-select: none;
 }
 
@@ -110,7 +108,7 @@ input {
   gap: 9px;
   color: var(--cliply-text-secondary);
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .titlebar-brand img {
@@ -147,12 +145,12 @@ input {
 }
 
 .window-actions button:hover {
-  background: rgba(32, 39, 44, 0.06);
+  background: rgba(24, 24, 27, 0.06);
   color: var(--cliply-text);
 }
 
 .window-actions button:last-child:hover {
-  background: rgba(217, 71, 71, 0.12);
+  background: rgba(197, 59, 59, 0.1);
   color: var(--cliply-danger);
 }
 
@@ -272,10 +270,9 @@ p {
 .process-shell,
 .result-shell {
   border: 1px solid var(--cliply-border);
-  border-radius: 16px;
+  border-radius: 10px;
   background: var(--cliply-panel);
-  backdrop-filter: blur(18px) saturate(112%);
-  box-shadow: inset 0 1px 0 var(--cliply-highlight);
+  backdrop-filter: blur(16px) saturate(110%);
 }
 
 .setup-panel {
@@ -330,14 +327,14 @@ p {
 .detection-badge {
   height: 24px;
   padding-inline: 8px;
-  border-color: rgba(22, 143, 115, 0.16);
+  border-color: rgba(13, 122, 95, 0.2);
   background: var(--cliply-success-soft);
   color: var(--cliply-success);
 }
 
 .detection-badge.neutral {
   border-color: var(--cliply-border);
-  background: rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--cliply-text-secondary);
 }
 
@@ -349,23 +346,23 @@ p {
 
 .path-input-shell,
 .readonly-path {
-  height: 44px;
+  height: 40px;
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 10px;
-  padding-inline: 13px;
+  padding-inline: 12px;
   border: 1px solid var(--cliply-border);
-  border-radius: 11px;
+  border-radius: 8px;
   background: var(--cliply-control);
   color: var(--cliply-muted);
   transition: border-color 140ms ease-out, background-color 140ms ease-out, box-shadow 140ms ease-out;
 }
 
 .path-input-shell:focus-within {
-  border-color: rgba(59, 169, 124, 0.55);
+  border-color: rgba(27, 78, 216, 0.65);
   background: var(--cliply-control-hover);
-  box-shadow: 0 0 0 3px rgba(59, 169, 124, 0.13);
+  box-shadow: 0 0 0 2px rgba(27, 78, 216, 0.15);
 }
 
 .path-input-shell > svg,
@@ -398,16 +395,16 @@ p {
 .secondary-button,
 .primary-button,
 .danger-button {
-  height: 44px;
+  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 8px;
   cursor: pointer;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   transition: background-color 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out, transform 140ms ease-out;
 }
 
@@ -429,12 +426,12 @@ p {
 .danger-button {
   min-width: 140px;
   padding-inline: 18px;
-  color: var(--cliply-text);
+  color: #ffffff;
 }
 
 .primary-button {
   background: var(--cliply-accent);
-  box-shadow: 0 9px 22px rgba(214, 72, 63, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(27, 78, 216, 0.18);
 }
 
 .primary-button:hover {
@@ -452,8 +449,8 @@ p {
 
 .danger-button {
   background: var(--cliply-danger);
-  color: #fff;
-  box-shadow: 0 9px 22px rgba(176, 43, 43, 0.18);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(176, 43, 43, 0.18);
 }
 
 .danger-button:hover {
@@ -461,7 +458,7 @@ p {
 }
 
 .update-note {
-  min-height: 52px;
+  min-height: 50px;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
@@ -469,14 +466,13 @@ p {
   margin-top: 11px;
   padding: 8px 10px;
   border: 1px solid var(--cliply-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.4);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.56);
   color: var(--cliply-text-secondary);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
 }
 
 .update-note.neutral {
-  background: rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.45);
 }
 
 .update-note > svg {
@@ -556,14 +552,14 @@ p {
 }
 
 .check-option {
-  min-height: 54px;
+  min-height: 52px;
   display: grid;
   grid-template-columns: 18px 24px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
   padding: 8px 11px;
   border: 1px solid var(--cliply-border);
-  border-radius: 11px;
+  border-radius: 8px;
   background: var(--cliply-control);
   color: var(--cliply-text-secondary);
   cursor: pointer;
@@ -576,13 +572,13 @@ p {
 }
 
 .check-option:has(input:checked) {
-  border-color: rgba(59, 169, 124, 0.28);
-  background: rgba(255, 248, 247, 0.72);
+  border-color: rgba(27, 78, 216, 0.34);
+  background: rgba(27, 78, 216, 0.05);
 }
 
 .check-option.danger:has(input:checked) {
-  border-color: rgba(197, 59, 59, 0.3);
-  background: rgba(255, 244, 244, 0.78);
+  border-color: rgba(197, 59, 59, 0.34);
+  background: rgba(197, 59, 59, 0.06);
 }
 
 .check-option input {
@@ -597,14 +593,15 @@ p {
   display: grid;
   place-items: center;
   border: 1px solid var(--cliply-border-strong);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.72);
-  color: var(--cliply-text);
+  border-radius: 5px;
+  background: #ffffff;
+  color: #ffffff;
 }
 
 .check-option input:checked + .box {
   border-color: var(--cliply-accent);
   background: var(--cliply-accent);
+  color: #ffffff;
 }
 
 .check-option.danger input:checked + .box {
@@ -630,12 +627,12 @@ p {
   display: flex;
   align-items: center;
   padding: 9px 12px;
-  border: 1px solid rgba(217, 71, 71, 0.18);
-  border-radius: 11px;
-  background: rgba(255, 243, 243, 0.82);
+  border: 1px solid rgba(197, 59, 59, 0.22);
+  border-radius: 8px;
+  background: rgba(197, 59, 59, 0.08);
   color: #a52d2d;
   font-size: 12px;
-  font-weight: 620;
+  font-weight: 600;
   user-select: text;
 }
 
@@ -747,7 +744,7 @@ p {
   margin-top: 12px;
   padding-inline: 10px;
   border-color: var(--cliply-border);
-  background: rgba(255, 255, 255, 0.54);
+  background: rgba(255, 255, 255, 0.72);
   color: var(--cliply-text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -766,7 +763,7 @@ p {
   gap: 16px;
   color: var(--cliply-text-secondary);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .progress-copy strong {
@@ -777,11 +774,11 @@ p {
 
 .progress-track {
   width: 100%;
-  height: 8px;
+  height: 6px;
   margin-top: 10px;
   overflow: hidden;
   border-radius: 999px;
-  background: rgba(85, 98, 105, 0.12);
+  background: rgba(24, 24, 27, 0.08);
 }
 
 .progress-fill {
@@ -999,23 +996,23 @@ p {
   }
 
   .installer-root {
-    background: #f1f4f2;
+    background: #fafafa;
   }
 
   .titlebar,
   .setup-panel,
   .process-shell,
   .result-shell {
-    background: #fbfcfb;
+    background: #ffffff;
   }
 }
 
 @media (prefers-contrast: more) {
   :root {
-    --cliply-border: rgba(32, 39, 44, 0.38);
-    --cliply-border-strong: rgba(32, 39, 44, 0.56);
-    --cliply-text-secondary: #3e494f;
-    --cliply-muted: #535f66;
+    --cliply-border: rgba(24, 24, 27, 0.38);
+    --cliply-border-strong: rgba(24, 24, 27, 0.56);
+    --cliply-text-secondary: #3f3f46;
+    --cliply-muted: #52525b;
   }
 
   .installer-root,

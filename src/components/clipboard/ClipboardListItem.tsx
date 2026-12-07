@@ -31,7 +31,7 @@ function renderPreview(item: ClipboardItem): ReactNode {
     return (
       <>
         <span className="text-[color:var(--cliply-text)]">{host}</span>
-        {rest ? <span className="text-[color:var(--cliply-faint)]">{rest}</span> : null}
+        {rest ? <span className="text-[color:var(--cliply-muted)]">{rest}</span> : null}
       </>
     );
   }
@@ -68,6 +68,7 @@ function ClipboardListItemComponent({
       tabIndex={0}
       aria-posinset={position}
       aria-setsize={setSize}
+      data-last={position === setSize ? "true" : "false"}
       style={{
         position: "absolute",
         top: virtualOffset,
@@ -75,54 +76,68 @@ function ClipboardListItemComponent({
         left: 0,
       }}
       onClick={() => onSelectItem(item.id)}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) onSelectItem(item.id);
+      }}
       onDoubleClick={(event) => {
         event.preventDefault();
         onPasteItem(item.id);
       }}
       onContextMenu={(event) => onItemContextMenu(event, item)}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          onPasteItem(item.id);
+        } else if (event.key === " ") {
           event.preventDefault();
           onSelectItem(item.id);
         }
       }}
       className={clsx(
-        // 两列（图标 + 内容）：图钉不再占列，改为右上角的绝对定位元素，这样内容列
-        // 一直通到卡片右内边缘，meta 行末尾的时间才能真正贴到最右侧。
-        "cliply-row group relative my-1 grid h-[68px] cursor-default grid-cols-[28px_minmax(0,1fr)] items-center gap-3 rounded-[7px] border border-transparent px-3 text-left",
+        // 两列（轻量图标 + 内容）：图钉置于右上角绝对定位，使底部来源与时间列贴合卡片右内边缘。
+        "cliply-row group relative my-1 grid h-[68px] cursor-default grid-cols-[26px_minmax(0,1fr)] items-center gap-2.5 rounded-[7px] border border-transparent px-3 text-left",
         "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--cliply-accent)]",
         selected
           ? "cliply-row-selected"
-          : "hover:border-[color:var(--cliply-border-soft)] hover:bg-[color:var(--cliply-surface-raised)]",
+          : "hover:border-[color:var(--cliply-border-soft)]",
       )}
     >
-      <span className="cliply-type-icon grid size-7 shrink-0 place-items-center rounded-md" data-type={item.type}>
+      <span
+        className={clsx(
+          "cliply-type-icon grid size-[26px] shrink-0 place-items-center rounded-[5px]",
+          selected
+            ? "text-[color:var(--cliply-accent-on-soft)]"
+            : "text-[color:var(--cliply-muted)] group-hover:text-[color:var(--cliply-body-text)]",
+        )}
+        data-type={item.type}
+      >
         {item.type === "image" && item.thumbnailUrl ? (
           <img
             src={item.thumbnailUrl}
             alt={item.imageAlt ?? item.title}
-            className="size-7 rounded-[5px] border border-[color:var(--cliply-border)] object-cover"
+            className="size-[26px] rounded-[5px] border border-[color:var(--cliply-border)] object-cover"
           />
         ) : (
-          <Icon className="size-4" />
+          <Icon className="size-[15px]" strokeWidth={1.75} />
         )}
       </span>
       <span className="min-w-0">
         <span
           className={clsx(
-            "block truncate pr-7 font-normal leading-[18px] text-[color:var(--cliply-text)]",
+            "block truncate pr-7 leading-[18px] text-[color:var(--cliply-text)]",
             item.type === "code"
-              ? "cliply-code-font text-[12.5px]"
-              : "text-[13px]",
+              ? "cliply-code-font text-[12px] font-normal"
+              : "text-[13px] font-medium",
           )}
         >
           {renderPreview(item)}
         </span>
-        <span className="cliply-caption mt-1.5 flex min-w-0 items-center gap-2 text-[10.5px] leading-4 text-[color:var(--cliply-faint)]">
-          {/* 来源名占剩余空间（过长只截断自己），时间贴卡片右内边缘：来源名长短不影响
-              时间位置，等宽数字 + tabular-nums 让所有行的时间串右边缘对齐。 */}
-          <span className="min-w-0 flex-1 truncate">{item.sourceApp}</span>
-          <span className="shrink-0 tabular-nums">{formatFullCopiedTime(item.copiedAt)}</span>
+        <span className="cliply-row-meta cliply-caption mt-1 flex min-w-0 items-center gap-2 text-[11px] leading-4 text-[color:var(--cliply-muted)]">
+          <span className="min-w-0 flex-1 truncate" title={item.sourceApp}>{item.sourceApp}</span>
+          <span className="shrink-0 tabular-nums">
+            <time dateTime={item.copiedAt}>{formatFullCopiedTime(item.copiedAt)}</time>
+          </span>
         </span>
       </span>
       <button
@@ -139,17 +154,18 @@ function ClipboardListItemComponent({
         }}
         data-pinned={item.isPinned ? "true" : "false"}
         className={clsx(
-          "cliply-pin-button cliply-interactive absolute right-3 top-2 grid size-6 place-items-center rounded-[5px]",
+          "cliply-pin-button cliply-interactive absolute right-2.5 top-2 grid size-6 place-items-center rounded-[5px]",
           item.isPinned
-            ? "text-[color:var(--cliply-accent)] opacity-100"
-            : "text-[color:var(--cliply-muted)] opacity-0 hover:bg-[color:var(--cliply-muted-bg)] focus-visible:opacity-100 group-hover:opacity-70",
+            ? "text-[color:var(--cliply-accent-on-soft)] opacity-100"
+            : "text-[color:var(--cliply-muted)] opacity-0 hover:bg-[color:var(--cliply-muted-bg)] hover:text-[color:var(--cliply-text)] focus-visible:opacity-100 group-hover:opacity-75",
         )}
       >
         <Pin
           className={clsx(
             "size-3.5",
-            item.isPinned && "fill-[color:var(--cliply-accent)]",
+            item.isPinned && "fill-current",
           )}
+          strokeWidth={1.75}
         />
       </button>
     </article>

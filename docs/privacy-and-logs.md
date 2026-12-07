@@ -7,6 +7,27 @@ This document describes privacy expectations for logs and diagnostics.
 Logs should help debug Cliply behavior without exposing user clipboard content
 or secrets.
 
+## Provider Credential Storage And Migration
+
+On Windows, active and cached WebDAV/FTP login passwords are protected with
+current-user DPAPI in a versioned record (`credentialVersion: 1`). Plain passwords
+are never written as a fallback. Reading or saving provider settings migrates all
+legacy active/cached password records together in one SQLite transaction. A
+protection, decryption, read or write error retains the previous logical records
+and returns a generic error without credential values. Frontend provider status
+continues to contain blank password fields, never protected blobs.
+
+Leaving the login password blank reuses it only for the same normalized connection
+identity: provider/protocol, server, effective port, exact username and TLS mode.
+Changing identity requires a new password; unrelated active/cache credentials are
+not borrowed. Changing only a remote folder does not change login identity.
+
+DPAPI records are bound to the Windows account/profile; copying the database to
+another account does not make those credentials portable. Migration guarantees
+apply to **logical database records**, not historical backups, WAL files or disk
+remnants. The regression suite uses synthetic databases and test passwords only;
+do not run ad-hoc migration or cleanup against real user databases.
+
 ## Allowed In Logs
 
 - Command names

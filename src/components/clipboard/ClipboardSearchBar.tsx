@@ -101,10 +101,10 @@ export const ClipboardSearchBar = forwardRef<ClipboardSearchBarHandle, Clipboard
     );
 
     return (
-      <div className="cliply-search-shell flex h-10 min-w-0 flex-1 items-center gap-2.5 border border-[color:var(--cliply-border)] bg-[color:var(--cliply-input-bg)] px-3.5 focus-within:border-[color:var(--cliply-focus-border)]">
+      <div className="cliply-search-shell flex h-[34px] min-w-0 flex-1 items-center gap-2 border border-[color:var(--cliply-border)] bg-[color:var(--cliply-input-bg)] px-2.5 focus-within:border-[color:var(--cliply-focus-border)]">
         <Search
-          className="cliply-search-icon size-[15px] shrink-0 text-[color:var(--cliply-faint)]"
-          strokeWidth={1.8}
+          className="cliply-search-icon size-3.5 shrink-0 text-[color:var(--cliply-muted)] transition-colors"
+          strokeWidth={1.85}
         />
         <input
           ref={inputRef}
@@ -119,13 +119,16 @@ export const ClipboardSearchBar = forwardRef<ClipboardSearchBarHandle, Clipboard
             type="button"
             aria-label="清空搜索"
             title="清空搜索"
-            onClick={() => applyQuery("")}
-            className="cliply-interactive grid size-6 place-items-center rounded-[5px] text-[color:var(--cliply-muted)] hover:bg-[color:var(--cliply-muted-bg)] hover:text-[color:var(--cliply-text)]"
+            onClick={() => {
+              applyQuery("");
+              inputRef.current?.focus();
+            }}
+            className="cliply-interactive grid size-5 place-items-center rounded-[4px] text-[color:var(--cliply-muted)] hover:bg-[color:var(--cliply-muted-bg)] hover:text-[color:var(--cliply-text)]"
           >
             <X className="size-3.5" />
           </button>
         ) : (
-          <span className="cliply-command-key" aria-hidden="true">
+          <span className="cliply-command-key shrink-0" aria-hidden="true">
             Ctrl K
           </span>
         )}

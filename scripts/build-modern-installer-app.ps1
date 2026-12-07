@@ -1,40 +1,20 @@
+param([switch]$SkipAppBuild)
 $ErrorActionPreference = "Stop"
-
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$installerRoot = Join-Path $repoRoot "apps\cliply-installer"
-
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ($env:CLIPLY_INSTALLER_TEST_MANIFEST -eq "1") {
+  throw "发布构建不能使用测试 manifest，请清除 CLIPLY_INSTALLER_TEST_MANIFEST。"
+}
 Push-Location $repoRoot
 try {
-  node (Join-Path $repoRoot "scripts\generate-app-icon.mjs")
-  if ($LASTEXITCODE -ne 0) {
-    throw "Application artwork generation failed with exit code $LASTEXITCODE"
+  if (-not $SkipAppBuild) {
+    cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+    if ($LASTEXITCODE -ne 0) { throw "Cliply 原生程序构建失败：$LASTEXITCODE" }
   }
-  node (Join-Path $repoRoot "scripts\generate-installer-art.mjs")
-  if ($LASTEXITCODE -ne 0) {
-    throw "Installer artwork generation failed with exit code $LASTEXITCODE"
-  }
-  $localBuildConfig = Join-Path $repoRoot "src-tauri\tauri.local-build.conf.json"
-  npm run tauri -- build --bundles nsis --config $localBuildConfig
-  if ($LASTEXITCODE -ne 0) {
-    throw "Tauri build failed with exit code $LASTEXITCODE"
-  }
-  powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "prepare-modern-installer-payload.ps1")
-  if ($LASTEXITCODE -ne 0) {
-    throw "Installer payload preparation failed with exit code $LASTEXITCODE"
-  }
+  & (Join-Path $PSScriptRoot "prepare-modern-installer-payload.ps1")
+  cargo build --manifest-path apps/cliply-installer/src-tauri/Cargo.toml --release --locked
+  if ($LASTEXITCODE -ne 0) { throw "CPUI 安装器构建失败：$LASTEXITCODE" }
+  Get-Item -LiteralPath "apps/cliply-installer/src-tauri/target/release/cliply-modern-installer.exe" |
+    Select-Object FullName, Length, LastWriteTime
 } finally {
   Pop-Location
 }
-
-Push-Location $installerRoot
-try {
-  npm run tauri -- build --no-bundle
-  if ($LASTEXITCODE -ne 0) {
-    throw "Installer app build failed with exit code $LASTEXITCODE"
-  }
-} finally {
-  Pop-Location
-}
-
-$outFile = Join-Path $installerRoot "src-tauri\target\release\cliply-modern-installer.exe"
-Get-Item $outFile | Select-Object FullName, LastWriteTime, Length

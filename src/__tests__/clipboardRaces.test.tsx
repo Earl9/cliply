@@ -134,3 +134,20 @@ it("completion of the initial list does not end an active search", async () => {
   expect(result.current.state.loading).toBe(false);
   expect(result.current.filteredItems[0].id).toBe("S");
 });
+
+it("切换搜索条件时不会删除上一次查询的选中项", async () => {
+  const search = deferred<ReturnType<typeof item>[]>();
+  mocks.list.mockResolvedValueOnce([]).mockResolvedValueOnce([item("A")]).mockReturnValueOnce(search.promise);
+  const { result } = renderHook(() => useClipboardStore());
+  await waitFor(() => expect(result.current.state.loading).toBe(false));
+  act(() => result.current.setQuery("A"));
+  await waitFor(() => expect(result.current.selectedItem?.id).toBe("A"));
+
+  act(() => result.current.setQuery("B"));
+  act(() => result.current.handleGlobalKeyDown(new KeyboardEvent("keydown", { key: "Delete" })));
+  expect(mocks.remove).not.toHaveBeenCalled();
+  expect(result.current.selectedItem).toBeNull();
+
+  await act(async () => { search.resolve([item("B")]); });
+  expect(result.current.selectedItem?.id).toBe("B");
+});

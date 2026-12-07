@@ -1,3 +1,4 @@
+use crate::window_presentation::WindowPresentation;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8,6 +9,8 @@ pub struct CliplySettings {
     pub pause_monitoring: bool,
     pub launch_at_startup: bool,
     pub start_minimized: bool,
+    #[serde(default)]
+    pub default_window_presentation: WindowPresentation,
     pub focus_search_on_open: bool,
     pub close_after_paste: bool,
     pub image_paste_file_fallback: bool,
@@ -97,6 +100,7 @@ impl Default for CliplySettings {
             pause_monitoring: false,
             launch_at_startup: false,
             start_minimized: false,
+            default_window_presentation: WindowPresentation::default(),
             focus_search_on_open: true,
             close_after_paste: true,
             image_paste_file_fallback: true,
@@ -111,10 +115,10 @@ impl Default for CliplySettings {
                 "KeePassXC".to_string(),
                 "Windows Credential Manager".to_string(),
             ],
-            global_shortcut: "Ctrl+Shift+V".to_string(),
+            global_shortcut: "Ctrl+V".to_string(),
             theme: "light".to_string(),
-            theme_name: "jade-mist".to_string(),
-            accent_color: "#3BA97C".to_string(),
+            theme_name: "t3-code".to_string(),
+            accent_color: "#1B4ED8".to_string(),
             auto_theme: CliplyAutoThemeSettings::default(),
             image_sync: CliplyImageSyncSettings::default(),
             update: CliplyUpdateSettings::default(),

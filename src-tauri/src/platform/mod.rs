@@ -6,7 +6,7 @@ pub mod windows;
 
 use crate::error::CliplyError;
 use crate::models::clipboard_item::ClipboardItemType;
-use tauri::AppHandle;
+use crate::runtime::AppContext;
 
 #[derive(Debug, Clone)]
 pub struct ClipboardSnapshot {
@@ -53,6 +53,18 @@ pub struct ForegroundAppInfo {
     pub window_title: Option<String>,
 }
 
+/// 固定本次粘贴的窗口身份，避免后续唤起覆盖目标或句柄被其他进程复用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteTarget {
+    pub window: isize,
+    pub process: u32,
+    pub thread: u32,
+}
+
+pub fn paste_target_error() -> CliplyError {
+    CliplyError::PlatformUnavailable("原粘贴窗口不可用或未获得焦点".into())
+}
+
 #[allow(dead_code)]
 pub trait ClipboardPlatform {
     fn start_listening(&self) -> Result<(), CliplyError>;
@@ -63,7 +75,7 @@ pub trait ClipboardPlatform {
     fn get_foreground_app(&self) -> Result<Option<ForegroundAppInfo>, CliplyError>;
 }
 
-pub fn start_clipboard_listener(app: AppHandle) -> Result<(), CliplyError> {
+pub fn start_clipboard_listener(app: AppContext) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
         windows::clipboard_listener::start_listener(app)
@@ -129,15 +141,17 @@ pub fn write_clipboard_payload(
     }
 }
 
-pub fn paste_to_foreground() -> Result<(), CliplyError> {
+pub fn paste_to_target(target: PasteTarget) -> Result<(), CliplyError> {
     #[cfg(target_os = "windows")]
     {
+        windows::foreground_window::ensure_foreground(target)?;
         windows::paste_simulator::simulate_ctrl_v()
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        Ok(())
+        let _ = target;
+        Err(paste_target_error())
     }
 }
 
@@ -153,15 +167,28 @@ pub fn remember_paste_target(excluded_window: Option<isize>) {
     }
 }
 
-pub fn restore_paste_target() -> bool {
+pub fn paste_target() -> Option<PasteTarget> {
     #[cfg(target_os = "windows")]
     {
-        windows::foreground_window::restore_paste_target()
+        windows::foreground_window::paste_target()
     }
 
     #[cfg(not(target_os = "windows"))]
     {
-        false
+        None
+    }
+}
+
+pub fn restore_paste_target(target: PasteTarget) -> Result<(), CliplyError> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::foreground_window::restore_paste_target(target)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = target;
+        Err(paste_target_error())
     }
 }
 

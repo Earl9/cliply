@@ -9,21 +9,56 @@ clipboard contents are never sent to a Cliply-hosted cloud service.
 Status: Beta. Cliply is Windows-first and currently focused on stabilization,
 installer validation, and sync reliability.
 
+The current source uses a native Rust interface built with CPUI 0.1.4 for both
+the app and the installer. WebView2 is not required.
+
+## Install and Get Started
+
+1. On Windows 10/11 (x64), download `Cliply_*_x64-modern-installer.exe` from
+   [GitHub Releases](https://github.com/Earl9/cliply/releases).
+2. Run the installer, choose the installation folder, and launch Cliply.
+3. Copy some text or an image, press `Ctrl + V` to open the quick paste panel,
+   then double-click an item or press `Enter` to paste it into the previous app.
+
+The default shortcut opens Cliply instead of pasting immediately. Change it in
+**Settings → Shortcuts** if you prefer another key combination. Existing saved
+shortcuts and local history are preserved when upgrading.
+
 ## Screenshots
 
-### Main Window
+These are native CPUI offscreen renders with sample data.
 
-![Cliply main window](docs/assets/screenshots/main-light.png)
+### Quick Paste
 
-### Dark Mode
+![Cliply quick paste panel](docs/assets/screenshots/cpui-quick.png)
 
-![Cliply dark mode](docs/assets/screenshots/main-dark.png)
+### Quick Paste — Dark Mode
+
+![Cliply dark mode](docs/assets/screenshots/cpui-quick-dark.png)
+
+### History Manager
+
+![Cliply history manager](docs/assets/screenshots/cpui-manager.png)
 
 ### Settings
 
-![Cliply settings](docs/assets/screenshots/settings-sync.png)
+![Cliply settings](docs/assets/screenshots/cpui-settings.png)
+
+### Installer
+
+![Cliply native installer](docs/assets/screenshots/cpui-installer.png)
 
 ## Features
+
+**Quick paste and history management**
+
+- A compact quick paste panel with recent and pinned views, showing up to 100
+  matching records; search queries the full history
+- A history manager with type filters, full details, and image previews
+- Switch modes from the title bar, or choose the default in
+  **Settings → General → Default window mode**
+- A draggable, resizable quick panel that opens near the pointer on the active
+  monitor and hides when it loses focus
 
 **Clipboard history**
 
@@ -42,16 +77,18 @@ installer validation, and sync reliability.
 - Clipboard history lives in a local SQLite database with a configurable size
   limit, automatic cleanup, and duplicate handling
 - Capture can be paused at any time from the window or the tray menu
+- Controls for sensitive content and applications whose clipboard activity
+  should be ignored
 
 **Window and tray**
 
-- Global shortcut to open the window (default `Ctrl + Shift + V`, customizable)
+- Global shortcut to open the window (default `Ctrl + V`, customizable)
 - Always-on-top window and system tray menu
 - Start on boot, start minimized to tray, and a switch to pause capture
 
 **Appearance**
 
-- Light, dark, and system-follow themes, 13 built-in color schemes, and a
+- Light, dark, and system-follow themes, 19 built-in color schemes, and a
   customizable accent color
 
 **Sync**
@@ -65,8 +102,8 @@ installer validation, and sync reliability.
 **Install and updates**
 
 - Windows installer with install, update, uninstall, startup, and data-retention controls
-- One-click in-app updates from the About tab: automatic download, SHA-256
-  verification, and Modern Installer launch — on the beta or stable channel,
+- One-click in-app updates from the About tab: automatic download, publisher
+  signature and SHA-256 verification, and Modern Installer launch — on the beta or stable channel,
   checked daily, weekly, or manually
 - Diagnostics in the About tab: version, database size, record count, data and
   log locations, and recent errors
@@ -75,7 +112,7 @@ installer validation, and sync reliability.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl + Shift + V` | Open the Cliply window (global, customizable) |
+| `Ctrl + V` | Open the preferred window mode; quick paste by default (global, customizable) |
 | `↑` / `↓` | Select an item |
 | `Enter` | Paste the selected item |
 | `Shift + Enter` | Paste as plain text |
@@ -85,9 +122,10 @@ installer validation, and sync reliability.
 | `Ctrl + K` | Focus the search box |
 | `Esc` | Step back: close the image viewer, close the context menu, clear the search box, then hide the window |
 
-`Ctrl + C` keeps the native behavior while you are typing in a field or have
-text selected on the page. The global shortcut can be changed in
-**Settings → Shortcuts**.
+Editing shortcuts keep their native behavior inside text fields. The global shortcut can be changed in
+**Settings → Shortcuts**. Existing saved shortcuts are preserved. With the default
+shortcut, `Ctrl + V` opens Cliply; select an item and press `Enter` to paste it into
+the previous app.
 
 ## Privacy
 
@@ -103,6 +141,8 @@ Cliply is local-first by design:
   clipboard history.
 - Update checks contact GitHub Releases for update metadata and do
   not include clipboard history, sync passwords, or local database content.
+- On Windows, saved WebDAV and FTP/FTPS login passwords are protected with
+  DPAPI. Changing the connection identity requires entering the password again.
 - Logs and diagnostics must not contain clipboard body text, sync passwords,
   provider passwords, tokens, Authorization headers, private keys, or image
   contents.
@@ -128,10 +168,12 @@ security or privacy issue, follow [SECURITY.md](SECURITY.md).
 ## Updates
 
 Cliply checks GitHub Releases for `latest.json`. The manifest points to the
-Modern Installer asset and includes a SHA256 checksum. In the About tab, one
-click on "Update Now" downloads the update package, verifies its SHA-256
-checksum, and launches the Modern Installer in update mode. Update checks can
+Modern Installer asset and includes a SHA256 checksum and publisher signature. In
+the About tab, "Update Now" downloads the package, verifies its signature against
+the embedded public key and its SHA-256, then launches update mode. Update checks can
 run automatically on a daily or weekly schedule, or be triggered manually.
+Missing, invalid or mismatched signatures stop automatic installation. Older
+unsigned modern manifests are unsupported; there is no hash-only fallback.
 
 During installation, Cliply temporarily closes while Modern Installer replaces
 program files, preserves user data, updates shortcuts, and starts Cliply again.
@@ -140,50 +182,51 @@ If automatic installation fails, download the full
 
 ## Development
 
-Prerequisites: Windows 10/11, the latest Node.js 22 LTS release, and the current
-stable Rust release with the MSVC toolchain.
+Prerequisites: Windows 10/11, Rust 1.89 or newer with the MSVC toolchain,
+Visual Studio C++ Build Tools, and the Windows SDK. Node.js 22 is used only for
+helper scripts, release signing, and the retained legacy interface.
 
-Clone the repository:
+Clone the repository and start the native app:
 
 ```powershell
 git clone https://github.com/Earl9/cliply.git
 cd cliply
+cargo run --manifest-path src-tauri/Cargo.toml --locked
 ```
 
-Install dependencies:
+Run static checks:
 
 ```powershell
-npm install
+cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo check --manifest-path src-tauri/Cargo.toml --locked
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 ```
 
-Run the desktop app in development:
+Before running `cargo test`, follow the isolated data-directory setup in
+[CONTRIBUTING.md](CONTRIBUTING.md). That guide also covers the installer test
+manifest and synthetic payload; installer tests do not perform a real install.
+
+Build the app and the native installer:
 
 ```powershell
-npm run tauri dev
+powershell -ExecutionPolicy Bypass -File scripts/build-modern-installer-app.ps1
 ```
 
-Checks (these are the commands CI runs):
+The app is written to `src-tauri/target/release/cliply.exe`; the installer is
+written to `apps/cliply-installer/src-tauri/target/release/cliply-modern-installer.exe`.
+Clear `CLIPLY_INSTALLER_TEST_MANIFEST` before a release build. The build script
+creates the installer without running it.
 
-| Command | Purpose |
-| --- | --- |
-| `npm run typecheck` | TypeScript type-check (`npm run lint` is an alias) |
-| `npm run test` | Frontend tests (Vitest + Testing Library) |
-| `npm run build` | Type-check and build the frontend bundle |
-| `cargo fmt --manifest-path .\src-tauri\Cargo.toml -- --check` | Rust formatting |
-| `cargo check --manifest-path .\src-tauri\Cargo.toml` | Rust compile check |
-| `cargo test --manifest-path .\src-tauri\Cargo.toml` | Rust tests |
+`npm run dev`, `npm run check`, `npm test`, and `npm run build` wrap the native
+Cargo commands; `npm run build:installer` runs the installer build script.
+Both `src-tauri` directories retain their original paths but now contain ordinary
+Rust crates. The React sources in `src/` and the installer are retained as
+migration references and run only through `legacy:*` scripts.
 
-Build the modern installer (the NSIS fallback installer can be built with
-`npm run build:tauri-nsis`):
-
-```powershell
-npm run build:modern-installer
-```
-
-The modern installer is a second Tauri app under `apps/cliply-installer` with
-its own dependencies, so run `npm install` in that directory once before
-building it. Other scripts: `npm run dev` (frontend only), `npm run preview`,
-`npm run build:installer` (NSIS-based installer), and `npm run build:msi`.
+The app uses the local CPUI patches in `vendor/`; the installer uses upstream
+CPUI 0.1.4. See the [migration notes](docs/cpui-migration.md) and the patch notes
+for [CPUI](vendor/cpui/CLIPLY-PATCH.md) and
+[cpui-render](vendor/cpui-render/CLIPLY-PATCH.md).
 
 ## Documentation
 
@@ -198,6 +241,9 @@ Project documents:
 
 Engineering notes:
 
+- [CPUI Migration](docs/cpui-migration.md)
+- [CPUI Validation](docs/cpui-validation.md)
+- [Quick Paste Panel](docs/quick-paste-panel.md)
 - [Installer Notes](docs/installer.md)
 - [Sync Design](docs/sync-design.md)
 - [Privacy And Logs](docs/privacy-and-logs.md)
@@ -211,13 +257,13 @@ releases.
 
 ## Tech Stack
 
-- Desktop shell: Tauri v2
-- Frontend: React 19, TypeScript, Vite, Tailwind CSS v4, `lucide-react` icons
-- Backend: Rust
-- Storage: SQLite via `rusqlite`
-- Sync crypto: AES-256-GCM with Argon2id key derivation
-- Installer: Tauri app-based modern installer plus NSIS fallback
+- Native app and installer: CPUI 0.1.4 and Rust
+- Windows integration: native window messages, tray, global shortcuts, and clipboard monitoring
+- Storage: SQLite via `rusqlite` and local image files
+- Sync encryption: AES-256-GCM with Argon2id key derivation
+- Updates: Minisign publisher signatures and SHA-256 verification
 
 ## License
 
 Cliply is licensed under the [MIT License](LICENSE).
+The vendored CPUI libraries retain their Apache-2.0 licenses and notices.

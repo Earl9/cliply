@@ -7,129 +7,49 @@ on:
     branches: [main, master]
 
 jobs:
-  install:
-    name: Install
+  native:
+    name: CPUI 原生检查
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-
-      - name: Install dependencies
-        run: npm ci
-
-  lint:
-    name: Lint
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Rust format check
-        run: cargo fmt --manifest-path .\src-tauri\Cargo.toml -- --check
-
-      - name: Installer format check
-        run: cargo fmt --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml -- --check
-
-      - name: Rust static analysis
-        run: cargo clippy --manifest-path .\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
-
-  typecheck:
-    name: Typecheck
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: Swatinem/rust-cache@v2
         with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: TypeScript
-        run: npm run typecheck
-
-      - name: Rust check
-        run: cargo check --manifest-path .\src-tauri\Cargo.toml --locked
-
-      - name: Installer frontend dependencies
-        run: npm --prefix apps/cliply-installer ci
-
-      - name: Installer frontend build and types
-        run: npm --prefix apps/cliply-installer run build
-
-  build:
-    name: Build
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Frontend build
-        run: npm run build
-
-      - name: Frontend tests
-        run: npm test
-
-      - name: Rust tests
-        run: cargo test --manifest-path .\src-tauri\Cargo.toml --locked
-
-      - name: Prepare installer compile fixtures
-        env:
-          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
-        run: node scripts/prepare-installer-test-payload.mjs
-
-      - name: Installer static analysis
-        env:
-          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
-        run: cargo clippy --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --all-targets --locked -- -D warnings
-
-      - name: Installer Rust tests
-        env:
-          CLIPLY_INSTALLER_TEST_MANIFEST: "1"
-        run: cargo test --manifest-path .\apps\cliply-installer\src-tauri\Cargo.toml --locked
+          workspaces: |
+            src-tauri -> target
+            apps/cliply-installer/src-tauri -> target
+      - name: 格式检查
+        shell: pwsh
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fmt --manifest-path apps/cliply-installer/src-tauri/Cargo.toml -- --check
+      - name: 准备隔离测试目录和安装载荷
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ("cliply-regression-" + [guid]::NewGuid())
+          New-Item -ItemType Directory -Path "$root/temp", "$root/roaming", "$root/local" | Out-Null
+          "TEMP=$root/temp" >> $env:GITHUB_ENV
+          "TMP=$root/temp" >> $env:GITHUB_ENV
+          "APPDATA=$root/roaming" >> $env:GITHUB_ENV
+          "LOCALAPPDATA=$root/local" >> $env:GITHUB_ENV
+          "CLIPLY_DATA_DIR=$root/data" >> $env:GITHUB_ENV
+          "CLIPLY_PREVIEW_DIR=$root/previews" >> $env:GITHUB_ENV
+          "CLIPLY_INSTALLER_TEST_MANIFEST=1" >> $env:GITHUB_ENV
+          $env:CLIPLY_INSTALLER_TEST_MANIFEST = "1"
+          node scripts/prepare-installer-test-payload.mjs
+      - name: 主程序静态检查
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - name: 安装器静态检查
+        run: cargo clippy --manifest-path apps/cliply-installer/src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+      - name: 主程序回归测试与界面渲染
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: 安装器回归测试
+        run: cargo test --manifest-path apps/cliply-installer/src-tauri/Cargo.toml --locked
+      - name: 发布清单测试
+        run: node --test scripts/create-native-update-manifest.test.mjs

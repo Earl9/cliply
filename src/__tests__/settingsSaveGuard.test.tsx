@@ -40,6 +40,23 @@ const { defaultSettingsState } = await import("@/stores/settingsStore");
 const { SettingsDialog } = await import("@/components/settings/SettingsDialog");
 
 describe("SettingsDialog 缺陷回归", () => {
+  it.each(["quick", "manager"] as const)("从 %s 切换默认唤起窗口时仅在保存后提交", async (initial) => {
+    const onSave = vi.fn(async () => {});
+    render(
+      <SettingsDialog open settings={{ ...defaultSettingsState, defaultWindowPresentation: initial }}
+        onSave={onSave} onClose={vi.fn()} onClearHistory={vi.fn()} />,
+    );
+
+    const toggle = screen.getByRole("checkbox", { name: "默认唤起历史管理大窗" });
+    expect(toggle).toHaveProperty("checked", initial === "manager");
+    fireEvent.click(toggle);
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存设置" })); });
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      defaultWindowPresentation: initial === "quick" ? "manager" : "quick",
+    }));
+  });
+
   it("设置窗口可以关闭后重新打开", () => {
     const props = {
       settings: defaultSettingsState,

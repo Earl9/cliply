@@ -18,10 +18,10 @@ export function LocalFolderSyncForm({ sync }: {
   const { remoteSyncStatus, providerBusy, handleChooseSyncFolder } = sync;
   return (
     <SettingSection icon={RefreshCw} title="本地文件夹配置">
-      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 py-2">
+      <div className="flex items-center justify-between gap-3 rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-surface)] px-3 py-2.5">
         <div className="min-w-0">
-          <div className="text-xs font-medium text-[color:var(--cliply-muted)]">同步文件夹</div>
-          <div className="cliply-code-font mt-1 truncate text-[13px] font-semibold text-[color:var(--cliply-text)]">
+          <div className="text-[12px] font-medium text-[color:var(--cliply-muted)]">同步文件夹</div>
+          <div className="cliply-code-font mt-0.5 truncate text-[12.5px] font-medium text-[color:var(--cliply-text)]">
             {remoteSyncStatus.provider.type === "local-folder"
               ? remoteSyncStatus.provider.path
               : "尚未选择"}
@@ -31,7 +31,7 @@ export function LocalFolderSyncForm({ sync }: {
           type="button"
           disabled={providerBusy}
           onClick={() => void handleChooseSyncFolder()}
-          className="h-8 shrink-0 rounded-[6px] bg-[color:var(--cliply-accent-strong)] px-3 text-xs font-semibold text-[color:var(--cliply-primary-text)] transition-colors hover:bg-[color:var(--cliply-accent-dark)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+          className="cliply-btn-primary cliply-interactive h-8 shrink-0 rounded-[6px] px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
         >
           选择文件夹
         </button>
@@ -82,7 +82,7 @@ export function WebdavSyncForm({ sync }: {
           type="button"
           disabled={providerBusy}
           onClick={() => void handleSaveWebdavProvider()}
-          className="h-8 rounded-[6px] bg-[color:var(--cliply-accent-strong)] px-3 text-xs font-semibold text-[color:var(--cliply-primary-text)] transition-colors hover:bg-[color:var(--cliply-accent-dark)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+          className="cliply-btn-primary cliply-interactive h-8 rounded-[6px] px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
         >
           {providerBusy ? "保存中…" : "保存 WebDAV"}
         </button>
@@ -146,7 +146,7 @@ export function FtpSyncForm({ sync }: {
           type="button"
           disabled={providerBusy}
           onClick={() => void handleSaveFtpProvider()}
-          className="h-8 rounded-[6px] bg-[color:var(--cliply-accent-strong)] px-3 text-xs font-semibold text-[color:var(--cliply-primary-text)] transition-colors hover:bg-[color:var(--cliply-accent-dark)] disabled:cursor-not-allowed disabled:bg-[color:var(--cliply-muted-bg)] disabled:text-[color:var(--cliply-disabled-text)]"
+          className="cliply-btn-primary cliply-interactive h-8 rounded-[6px] px-3 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
         >
           {providerBusy ? "保存中…" : "保存 FTP"}
         </button>

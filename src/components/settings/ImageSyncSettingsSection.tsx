@@ -74,19 +74,19 @@ export function ImageSyncSettingsSection({
               type="button"
               onClick={() => updateImageSync({ mode: option.value })}
               className={clsx(
-                "min-h-[76px] rounded-[6px] border px-3 py-2 text-left transition-colors",
+                "cliply-interactive min-h-[72px] rounded-[6px] border px-3 py-2 text-left transition-[border-color,background-color]",
                 selected
-                  ? "border-[color:var(--cliply-accent)] bg-[color:var(--cliply-accent-50)] shadow-[0_0_0_3px_var(--cliply-focus-ring)]"
-                  : "border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] hover:border-[color:var(--cliply-border-strong)]",
+                  ? "border-[color:var(--cliply-accent)] bg-[color:var(--cliply-accent-50)]"
+                  : "border-[color:var(--cliply-border)] bg-[color:var(--cliply-surface)] hover:border-[color:var(--cliply-border-strong)] hover:bg-[color:var(--cliply-muted-bg)]",
               )}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold text-[color:var(--cliply-text)]">
+                <span className="text-[13px] font-medium text-[color:var(--cliply-text)]">
                   {option.label}
                 </span>
-                {selected ? <Check className="size-4 text-[color:var(--cliply-accent)]" /> : null}
+                {selected ? <Check className="size-3.5 text-[color:var(--cliply-accent)]" strokeWidth={2} /> : null}
               </div>
-              <p className="mt-1 text-xs leading-5 text-[color:var(--cliply-muted)]">
+              <p className="mt-1 text-[12px] leading-5 text-[color:var(--cliply-muted)]">
                 {option.description}
               </p>
             </button>
@@ -94,10 +94,10 @@ export function ImageSyncSettingsSection({
         })}
       </div>
 
-      <div className="grid gap-2 rounded-[6px] bg-[color:var(--cliply-muted-bg)] px-3 py-2 text-xs font-medium leading-5 text-[color:var(--cliply-muted)]">
+      <div className="grid gap-1 rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-muted-bg)] px-3 py-2 text-[12px] leading-5 text-[color:var(--cliply-muted)]">
         <span>
           当前模式：
-          <span className="font-semibold text-[color:var(--cliply-text)]">{selectedMode.label}</span>
+          <span className="font-medium text-[color:var(--cliply-text)]">{selectedMode.label}</span>
         </span>
         <span>{imageUploadNote}</span>
       </div>
@@ -133,7 +133,7 @@ export function ImageSyncSettingsSection({
         </div>
       </div>
 
-      <div className="rounded-[6px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-card)] px-3 py-2 text-xs leading-5 text-[color:var(--cliply-muted)]">
+      <div className="rounded-[6px] border border-[color:var(--cliply-border-soft)] bg-[color:var(--cliply-surface)] px-3 py-2 text-[12px] leading-5 text-[color:var(--cliply-muted)]">
         压缩图将按最大边长缩放，并使用所选 JPEG 质量参数；原图模式受单张图片大小上限限制。
         启用“移除图片元数据”后，原图同步文件将重新编码为 PNG。
       </div>

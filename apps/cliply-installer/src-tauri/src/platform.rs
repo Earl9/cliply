@@ -26,24 +26,20 @@ mod windows_impl {
     use std::{
         ffi::OsStr,
         io,
-        os::windows::ffi::{OsStrExt, OsStringExt},
+        os::windows::ffi::OsStrExt,
         path::{Path, PathBuf},
-        ptr,
     };
     use windows::{
-        core::{Interface, PCWSTR, PWSTR},
+        core::{Interface, PCWSTR},
         Win32::{
-            Foundation::{HWND, LPARAM},
             System::Com::{
                 CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
             },
             UI::{
                 Shell::{
-                    Common::ITEMIDLIST, FOLDERID_CommonPrograms, FOLDERID_Desktop, ILFree,
-                    IShellLinkW, SHBrowseForFolderW, SHGetKnownFolderPath, SHGetPathFromIDListW,
-                    ShellLink, BIF_EDITBOX, BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
-                    KNOWN_FOLDER_FLAG,
+                    FOLDERID_CommonPrograms, FOLDERID_Desktop, IShellLinkW, SHGetKnownFolderPath,
+                    ShellLink, KNOWN_FOLDER_FLAG,
                 },
                 WindowsAndMessaging::SW_SHOWNORMAL,
             },
@@ -56,7 +52,6 @@ mod windows_impl {
     const UNINSTALL_SHORTCUT_NAME: &str = "卸载 Cliply.lnk";
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const START_ON_LOGIN_ARG: &str = "--minimized";
-    const MAX_PATH_LEN: usize = 260;
 
     pub fn read_install_dir_from_registry() -> Option<String> {
         let candidates = [
@@ -102,36 +97,6 @@ mod windows_impl {
                     .and_then(|key| key.get_value::<String, _>(name).ok())
                     .filter(|value| !value.trim().is_empty())
             })
-    }
-
-    pub fn browse_install_dir(current_dir: &str) -> PlatformResult<Option<String>> {
-        let title = wide_null("选择 Cliply 安装目录");
-        let mut display_name = [0u16; MAX_PATH_LEN];
-        let info = BROWSEINFOW {
-            hwndOwner: HWND(std::ptr::null_mut()),
-            pidlRoot: ptr::null_mut(),
-            pszDisplayName: PWSTR(display_name.as_mut_ptr()),
-            lpszTitle: PCWSTR(title.as_ptr()),
-            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX,
-            lpfn: None,
-            lParam: LPARAM(0),
-            iImage: 0,
-        };
-
-        let pidl: *mut ITEMIDLIST = unsafe { SHBrowseForFolderW(&info) };
-        if pidl.is_null() {
-            return Ok(None);
-        }
-
-        let mut selected = [0u16; MAX_PATH_LEN];
-        let ok = unsafe { SHGetPathFromIDListW(pidl, &mut selected) };
-        unsafe { ILFree(Some(pidl)) };
-
-        if ok.as_bool() {
-            Ok(Some(from_wide_null(&selected)))
-        } else {
-            Ok(Some(current_dir.to_string()))
-        }
     }
 
     pub fn write_install_registry(
@@ -489,31 +454,19 @@ mod windows_impl {
     fn wide_null_path(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain(Some(0)).collect()
     }
-
-    fn from_wide_null(value: &[u16]) -> String {
-        let len = value.iter().position(|c| *c == 0).unwrap_or(value.len());
-        std::ffi::OsString::from_wide(&value[..len])
-            .to_string_lossy()
-            .to_string()
-    }
 }
 
 #[cfg(windows)]
 pub use windows_impl::{
-    browse_install_dir, create_desktop_shortcut, create_start_menu_shortcuts,
-    read_install_dir_from_registry, refresh_desktop_shortcut_if_exists,
-    refresh_start_on_login_if_enabled, remove_desktop_shortcut, remove_install_registry,
-    remove_start_menu_shortcuts, set_start_on_login, write_install_registry,
+    create_desktop_shortcut, create_start_menu_shortcuts, read_install_dir_from_registry,
+    refresh_desktop_shortcut_if_exists, refresh_start_on_login_if_enabled, remove_desktop_shortcut,
+    remove_install_registry, remove_start_menu_shortcuts, set_start_on_login,
+    write_install_registry,
 };
 
 #[cfg(not(windows))]
 pub fn read_install_dir_from_registry() -> Option<String> {
     None
-}
-
-#[cfg(not(windows))]
-pub fn browse_install_dir(_current_dir: &str) -> PlatformResult<Option<String>> {
-    Err(PlatformError::UnsupportedPlatform)
 }
 
 #[cfg(not(windows))]

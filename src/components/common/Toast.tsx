@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { clsx } from "clsx";
 
@@ -23,7 +23,7 @@ const TOAST_EXIT_MS = 200;
 
 export function GlobalToast({ toast, onClose }: ToastPresenterProps) {
   return (
-    <div className="pointer-events-none absolute bottom-[72px] right-6 z-40 flex w-[340px] max-w-[calc(100%-48px)] justify-end">
+    <div className="pointer-events-none absolute bottom-[66px] right-5 z-40 flex w-[320px] max-w-[calc(100%-40px)] justify-end">
       <ToastPresenter toast={toast} onClose={onClose} />
     </div>
   );
@@ -39,13 +39,21 @@ function ToastPresenter({ toast, contextual = false, onClose }: ToastPresenterPr
   const onCloseRef = useRef(onClose);
   const closeTimerRef = useRef<number | null>(null);
 
-  const toastKey = useMemo(() => {
-    if (!toast) {
-      return null;
-    }
+  // 同内容的新对象不重启计时器；正文、语气或时长变化则立即更新提示。
+  const { id, title, description, tone, at, durationMs } = toast ?? {};
+  const stableToast = useMemo<ToastMessage | null>(() =>
+    title === undefined ? null : { id, title, description, tone, at, durationMs },
+  [id, title, description, tone, at, durationMs]);
 
-    return toast.id ?? String(toast.at ?? `${toast.title}:${toast.description ?? ""}`);
-  }, [toast]);
+  const dismissToast = useCallback(() => {
+    if (closeTimerRef.current !== null) return;
+    setPhase("closing");
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      setRenderedToast(null);
+      onCloseRef.current?.();
+    }, TOAST_EXIT_MS);
+  }, []);
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -57,36 +65,29 @@ function ToastPresenter({ toast, contextual = false, onClose }: ToastPresenterPr
       closeTimerRef.current = null;
     }
 
-    if (!toast) {
+    if (!stableToast) {
       setRenderedToast(null);
       setPhase("open");
       return;
     }
 
-    setRenderedToast(toast);
+    setRenderedToast(stableToast);
     setPhase("open");
 
     const durationMs =
-      toast.durationMs ?? (toast.tone === "error" ? 5600 : 2400);
+      stableToast.durationMs ?? (stableToast.tone === "error" ? 5600 : 2400);
     const timeout = window.setTimeout(() => {
       dismissToast();
     }, durationMs);
 
-    return () => window.clearTimeout(timeout);
-  }, [toastKey]);
-
-  const dismissToast = () => {
-    if (closeTimerRef.current !== null) {
-      return;
-    }
-
-    setPhase("closing");
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      setRenderedToast(null);
-      onCloseRef.current?.();
-    }, TOAST_EXIT_MS);
-  };
+    return () => {
+      window.clearTimeout(timeout);
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [stableToast, dismissToast]);
 
   if (!renderedToast) {
     return null;
@@ -120,8 +121,8 @@ function ToastCard({
   return (
     <div
       className={clsx(
-        "cliply-toast pointer-events-auto grid min-w-[260px] max-w-[340px] grid-cols-[auto_minmax(0,1fr)_auto] gap-2.5 px-3 py-2.5 text-left",
-        contextual ? "w-[300px]" : "w-full",
+        "cliply-toast pointer-events-auto grid min-w-[250px] max-w-[320px] grid-cols-[auto_minmax(0,1fr)_auto] gap-2.5 px-3 py-2.5 text-left",
+        contextual ? "w-[290px]" : "w-full",
       )}
       data-phase={phase}
       data-tone={tone}
@@ -129,20 +130,20 @@ function ToastCard({
     >
       <span
         className={clsx(
-          "mt-0.5 grid size-5 place-items-center",
+          "mt-0.5 grid size-4 place-items-center",
           tone === "success" && "text-[color:var(--cliply-success)]",
           tone === "warning" && "text-[color:var(--cliply-warning)]",
           tone === "error" && "text-[color:var(--cliply-danger)]",
         )}
       >
-        <Icon className="size-4" />
+        <Icon className="size-4" strokeWidth={1.75} />
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-[13px] font-medium text-[color:var(--cliply-text)]">
+        <span className="block truncate text-[12.5px] font-medium text-[color:var(--cliply-text)]">
           {toast.title}
         </span>
         {toast.description ? (
-          <span className="mt-0.5 block max-h-10 overflow-hidden break-words text-xs leading-5 text-[color:var(--cliply-muted)]">
+          <span className="mt-0.5 block max-h-10 overflow-hidden break-words text-[11.5px] leading-4 text-[color:var(--cliply-muted)]">
             {toast.description}
           </span>
         ) : null}
@@ -157,7 +158,7 @@ function ToastCard({
           <X className="size-3.5" />
         </button>
       ) : (
-        <span className="size-6" aria-hidden="true" />
+        <span className="size-5" aria-hidden="true" />
       )}
     </div>
   );

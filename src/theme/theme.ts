@@ -1,9 +1,14 @@
-// Cliply theme token draft
-// 用法：
-//   import { applyCliplyTheme, DEFAULT_THEME_NAME } from "@/theme/theme";
-//   applyCliplyTheme(DEFAULT_THEME_NAME);
+// Cliply theme tokens — calibrated after pingdotgg/t3code
+// Default: Zinc Light (#fcfcfc / #fafafa / #ffffff) & Obsidian Dark (#060607 / #0a0a0b / #111113)
+// Curated palettes include T3 Default, Grove, Ocean, Ember, Iris, Rose, plus legacy Cliply presets.
 
 export type CliplyThemeName =
+  | "t3-code"
+  | "t3-grove"
+  | "t3-ocean"
+  | "t3-ember"
+  | "t3-iris"
+  | "t3-chat"
   | "jade-mist"
   | "coral-pulse"
   | "system-blue"
@@ -18,6 +23,30 @@ export type CliplyThemeName =
   | "mint-green"
   | "teal-fresh";
 
+export type CliplyThemeDarkSurfacePreset = {
+  primary?: string;
+  primaryHover?: string;
+  primaryActive?: string;
+  primaryOnSoft?: string;
+  primaryText?: string;
+  appBg: string;
+  windowBg: string;
+  panelBg: string;
+  cardBg: string;
+  inputBg: string;
+  mutedBg: string;
+  codeBg?: string;
+  border: string;
+  borderStrong: string;
+  divider: string;
+  text: string;
+  bodyText: string;
+  textSecondary: string;
+  muted: string;
+  placeholder: string;
+  disabledText: string;
+};
+
 export type CliplyThemeTokens = {
   name: CliplyThemeName;
   label: string;
@@ -30,12 +59,9 @@ export type CliplyThemeTokens = {
   primarySoft: string;
   primaryBorder: string;
   primaryBorderSelected?: string;
-  /// Text drawn on top of a `primary` fill. Vivid accents are often too light
-  /// for white, so each theme states what actually passes contrast.
+  /// Text drawn on top of a `primary` fill.
   primaryText: string;
-  /// Accent darkened enough to be readable as *text* on `primarySoft`.
-  /// Separate from `primaryHover`, which is a hover background — for light
-  /// accents the two requirements pull in opposite directions.
+  /// Accent darkened/lightened enough to be readable as text on surfaces & `primarySoft`.
   primaryOnSoft?: string;
 
   // Neutral surfaces
@@ -45,6 +71,7 @@ export type CliplyThemeTokens = {
   cardBg: string;
   inputBg: string;
   mutedBg: string;
+  codeBg?: string;
 
   // Borders and rings
   border: string;
@@ -77,8 +104,13 @@ export type CliplyThemeTokens = {
   shadowCardHover: string;
   shadowSelected: string;
 
-  // Theme preview swatch color
+  // Theme preview swatch color (and optional canvas swatch for theme picker)
   swatch: string;
+  swatchCanvas?: string;
+  swatchSurface?: string;
+
+  // Optional mode-specific dark surface calibration (e.g. T3 Obsidian, Grove Forest, Ember Espresso)
+  darkSurface?: CliplyThemeDarkSurfacePreset;
 };
 
 export type CliplyThemeMode = "light" | "dark" | "system";
@@ -98,7 +130,7 @@ export type CliplyAutoThemeColorSources = {
   systemAccent?: string | null;
 };
 
-export const DEFAULT_THEME_NAME: CliplyThemeName = "jade-mist";
+export const DEFAULT_THEME_NAME: CliplyThemeName = "t3-code";
 
 export const CLIPLY_THEME_STORAGE_KEY = "cliply.theme.name";
 
@@ -110,672 +142,733 @@ export const DEFAULT_AUTO_THEME_SETTINGS: CliplyAutoThemeSettings = {
 };
 
 const AUTO_THEME_FALLBACK_COLORS: Record<CliplyAutoThemeSource, string> = {
-  "system-accent": "#3BA97C",
-  wallpaper: "#22B793",
+  "system-accent": "#1B4ED8",
+  wallpaper: "#2D7D5E",
 };
 
 let themeTransitionResetTimer: number | undefined;
+let lastAppliedVars: Record<string, string> | null = null;
+let lastAppliedThemeMeta: { name: string; mode: CliplyResolvedThemeMode } | null = null;
+
+// T3 Code Zinc Light neutral ramp (shared across standard & accent-only palettes)
+const T3_LIGHT_NEUTRALS = {
+  appBg: "#FCFCFC",
+  windowBg: "#FAFAFA",
+  panelBg: "#FAFAFA",
+  cardBg: "#FFFFFF",
+  inputBg: "#FFFFFF",
+  mutedBg: "#F4F4F5",
+  codeBg: "#FAFAFA",
+
+  border: "#E4E4E7",
+  borderStrong: "#D4D4D8",
+  divider: "#ECECEF",
+
+  text: "#18181B",
+  bodyText: "#27272A",
+  textSecondary: "#52525B",
+  muted: "#71717A",
+  placeholder: "#A1A1AA",
+  disabledText: "#A1A1AA",
+
+  success: "#059669",
+  successSoft: "#ECFDF5",
+  warning: "#B45309",
+  warningSoft: "#FFFBEB",
+  danger: "#DC2626",
+  dangerSoft: "#FEF2F2",
+
+  shadowWindow: "0 20px 50px -16px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.05)",
+  shadowPanel: "0 1px 2px rgba(0, 0, 0, 0.04)",
+  shadowCardHover: "0 1px 3px rgba(0, 0, 0, 0.06)",
+  shadowSelected: "0 1px 2px rgba(0, 0, 0, 0.04)",
+} as const;
+
+// T3 Code True Obsidian Dark neutral ramp
+const T3_DARK_NEUTRALS: CliplyThemeDarkSurfacePreset = {
+  appBg: "#060607",
+  windowBg: "#0A0A0B",
+  panelBg: "#0A0A0B",
+  cardBg: "#111113",
+  inputBg: "#111113",
+  mutedBg: "#18181B",
+  codeBg: "#0C0C0E",
+
+  border: "#222225",
+  borderStrong: "#323237",
+  divider: "#19191C",
+
+  text: "#F4F4F5",
+  bodyText: "#D4D4D8",
+  textSecondary: "#A1A1AA",
+  muted: "#84848D",
+  placeholder: "#63636B",
+  disabledText: "#52525B",
+};
 
 export const CLIPLY_THEMES: Record<CliplyThemeName, CliplyThemeTokens> = {
+  "t3-code": {
+    name: "t3-code",
+    label: "默认",
+    description: "中性锌白与纯黑曜石，搭配钴蓝强调色。",
+
+    primary: "#1B4ED8",
+    primaryHover: "#285BE0",
+    primaryActive: "#1742B8",
+    primarySoft: "#EEF2FC",
+    primaryBorder: "#C5D4FA",
+    primaryBorderSelected: "#9DB8F7",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#1B4ED8",
+
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(27, 78, 216, 0.15)",
+    info: "#1B4ED8",
+    infoSoft: "#EEF2FC",
+
+    swatch: "#1B4ED8",
+    swatchCanvas: "#FCFCFC",
+    swatchSurface: "#18181B",
+
+    darkSurface: {
+      ...T3_DARK_NEUTRALS,
+      primary: "#346BF1",
+      primaryHover: "#487BF4",
+      primaryActive: "#2B5CE0",
+      primaryOnSoft: "#7EA5FA",
+      primaryText: "#FFFFFF",
+    },
+  },
+
+  "t3-grove": {
+    name: "t3-grove",
+    label: "Grove 林间",
+    description: "温润灰绿纸面与深林墨绿，克制而沉静。",
+
+    primary: "#287D5C",
+    primaryHover: "#318E6A",
+    primaryActive: "#20694D",
+    primarySoft: "#EAF4EE",
+    primaryBorder: "#BFE0CE",
+    primaryBorderSelected: "#97CEB1",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#1F684C",
+
+    ...T3_LIGHT_NEUTRALS,
+    appBg: "#F6FAF7",
+    windowBg: "#F1F6F3",
+    panelBg: "#F1F6F3",
+    cardBg: "#FAFDFB",
+    inputBg: "#FAFDFB",
+    mutedBg: "#E9F1EC",
+    codeBg: "#F3F8F5",
+    border: "#DCE6E0",
+    borderStrong: "#C6D5CC",
+    divider: "#E5EDE8",
+    text: "#18211C",
+    bodyText: "#28332D",
+    textSecondary: "#526158",
+    muted: "#65756B",
+    placeholder: "#89988F",
+
+    focusRing: "rgba(40, 125, 92, 0.16)",
+    info: "#287D5C",
+    infoSoft: "#EAF4EE",
+
+    swatch: "#287D5C",
+    swatchCanvas: "#F1F6F3",
+    swatchSurface: "#111A15",
+
+    darkSurface: {
+      primary: "#4AC494",
+      primaryHover: "#5FD0A4",
+      primaryActive: "#3CB284",
+      primaryOnSoft: "#6AD5AA",
+      primaryText: "#0B1913",
+      appBg: "#0B120F",
+      windowBg: "#0E1612",
+      panelBg: "#0E1612",
+      cardBg: "#141E19",
+      inputBg: "#141E19",
+      mutedBg: "#1B2822",
+      codeBg: "#101915",
+      border: "#22332B",
+      borderStrong: "#31473D",
+      divider: "#192620",
+      text: "#ECF4EF",
+      bodyText: "#CEDAD3",
+      textSecondary: "#95A89D",
+      muted: "#7D9186",
+      placeholder: "#5B6E64",
+      disabledText: "#47574E",
+    },
+  },
+
+  "t3-ocean": {
+    name: "t3-ocean",
+    label: "Ocean 沧海",
+    description: "冷冽蓝灰底色与海蓝点缀，如制图蓝晒般清晰。",
+
+    primary: "#2664B4",
+    primaryHover: "#3373C5",
+    primaryActive: "#1F559C",
+    primarySoft: "#ECF2FA",
+    primaryBorder: "#C5D8F2",
+    primaryBorderSelected: "#9ABCEB",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#1E549B",
+
+    ...T3_LIGHT_NEUTRALS,
+    appBg: "#F7F9FC",
+    windowBg: "#F1F5FA",
+    panelBg: "#F1F5FA",
+    cardBg: "#FCFDFE",
+    inputBg: "#FCFDFE",
+    mutedBg: "#E9EFF7",
+    codeBg: "#F4F7FB",
+    border: "#DCE4EE",
+    borderStrong: "#C6D2E2",
+    divider: "#E5ECF4",
+    text: "#181E29",
+    bodyText: "#28303E",
+    textSecondary: "#525D70",
+    muted: "#657184",
+    placeholder: "#8B97A8",
+
+    focusRing: "rgba(38, 100, 180, 0.16)",
+    info: "#2664B4",
+    infoSoft: "#ECF2FA",
+
+    swatch: "#2664B4",
+    swatchCanvas: "#F1F5FA",
+    swatchSurface: "#0F1622",
+
+    darkSurface: {
+      primary: "#5B9BF0",
+      primaryHover: "#72AAF4",
+      primaryActive: "#4888DF",
+      primaryOnSoft: "#7DB1F6",
+      primaryText: "#0A1320",
+      appBg: "#0A0F17",
+      windowBg: "#0D131D",
+      panelBg: "#0D131D",
+      cardBg: "#131B28",
+      inputBg: "#131B28",
+      mutedBg: "#1A2434",
+      codeBg: "#0F1621",
+      border: "#212D40",
+      borderStrong: "#30415C",
+      divider: "#182231",
+      text: "#EEF3FA",
+      bodyText: "#CDD7E6",
+      textSecondary: "#93A2B8",
+      muted: "#7A89A1",
+      placeholder: "#59677E",
+      disabledText: "#465266",
+    },
+  },
+
+  "t3-ember": {
+    name: "t3-ember",
+    label: "Ember 余烬",
+    description: "暖白羊皮纸质感与赤铜强调色，温和舒缓。",
+
+    primary: "#B85329",
+    primaryHover: "#C96136",
+    primaryActive: "#9E4520",
+    primarySoft: "#FAF0EB",
+    primaryBorder: "#EFD0C2",
+    primaryBorderSelected: "#E3B39D",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#9A431F",
+
+    ...T3_LIGHT_NEUTRALS,
+    appBg: "#FAF8F6",
+    windowBg: "#F5F1ED",
+    panelBg: "#F5F1ED",
+    cardBg: "#FEFCFB",
+    inputBg: "#FEFCFB",
+    mutedBg: "#EFEAE5",
+    codeBg: "#F7F4F1",
+    border: "#E6DFD8",
+    borderStrong: "#D6CCC3",
+    divider: "#EDE7E2",
+    text: "#211B18",
+    bodyText: "#332B26",
+    textSecondary: "#615650",
+    muted: "#756962",
+    placeholder: "#9B8E87",
+
+    focusRing: "rgba(184, 83, 41, 0.16)",
+    info: "#B85329",
+    infoSoft: "#FAF0EB",
+
+    swatch: "#B85329",
+    swatchCanvas: "#F5F1ED",
+    swatchSurface: "#1D1613",
+
+    darkSurface: {
+      primary: "#E58257",
+      primaryHover: "#ED956E",
+      primaryActive: "#D47045",
+      primaryOnSoft: "#F09B75",
+      primaryText: "#1C0F0A",
+      appBg: "#100C0A",
+      windowBg: "#14100E",
+      panelBg: "#14100E",
+      cardBg: "#1B1613",
+      inputBg: "#1B1613",
+      mutedBg: "#241D1A",
+      codeBg: "#171210",
+      border: "#2E2520",
+      borderStrong: "#40342E",
+      divider: "#221B18",
+      text: "#F5EFEA",
+      bodyText: "#DDD3CC",
+      textSecondary: "#A89B93",
+      muted: "#8F827A",
+      placeholder: "#695E57",
+      disabledText: "#544A44",
+    },
+  },
+
+  "t3-iris": {
+    name: "t3-iris",
+    label: "Iris 鸢尾",
+    description: "冷调矿物紫灰与沉稳鸢尾紫，锐利而不张扬。",
+
+    primary: "#6846C6",
+    primaryHover: "#7858D2",
+    primaryActive: "#5839AE",
+    primarySoft: "#F2EFFB",
+    primaryBorder: "#D6CDF5",
+    primaryBorderSelected: "#BCB0EE",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#5637AD",
+
+    ...T3_LIGHT_NEUTRALS,
+    appBg: "#F9F8FC",
+    windowBg: "#F4F2F9",
+    panelBg: "#F4F2F9",
+    cardBg: "#FDFCFE",
+    inputBg: "#FDFCFE",
+    mutedBg: "#ECE9F5",
+    codeBg: "#F6F4FA",
+    border: "#E1DDEA",
+    borderStrong: "#CEC8DE",
+    divider: "#EAE7F2",
+    text: "#1B1824",
+    bodyText: "#2D2939",
+    textSecondary: "#5B556B",
+    muted: "#6E677F",
+    placeholder: "#948DA6",
+
+    focusRing: "rgba(104, 70, 198, 0.16)",
+    info: "#6846C6",
+    infoSoft: "#F2EFFB",
+
+    swatch: "#6846C6",
+    swatchCanvas: "#F4F2F9",
+    swatchSurface: "#171324",
+
+    darkSurface: {
+      primary: "#9D80F5",
+      primaryHover: "#AF96F7",
+      primaryActive: "#8B6BE8",
+      primaryOnSoft: "#B39BF8",
+      primaryText: "#120D22",
+      appBg: "#0D0B14",
+      windowBg: "#110E19",
+      panelBg: "#110E19",
+      cardBg: "#171423",
+      inputBg: "#171423",
+      mutedBg: "#201C30",
+      codeBg: "#13101D",
+      border: "#29233D",
+      borderStrong: "#3A3254",
+      divider: "#1F1A2E",
+      text: "#F2EFF9",
+      bodyText: "#D5CFE3",
+      textSecondary: "#9E96B3",
+      muted: "#857D9B",
+      placeholder: "#615A75",
+      disabledText: "#4C465D",
+    },
+  },
+
+  "t3-chat": {
+    name: "t3-chat",
+    label: "Rose 绯樱",
+    description: "柔和玫瑰纸面与浆果玫红，细腻温润。",
+
+    primary: "#C4256B",
+    primaryHover: "#D3377C",
+    primaryActive: "#AA1D5B",
+    primarySoft: "#FCEFF5",
+    primaryBorder: "#F4C9DC",
+    primaryBorderSelected: "#EAA7C5",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#A21B56",
+
+    ...T3_LIGHT_NEUTRALS,
+    appBg: "#FCF8FB",
+    windowBg: "#F7EFF5",
+    panelBg: "#F7EFF5",
+    cardBg: "#FFFDFF",
+    inputBg: "#FFFDFF",
+    mutedBg: "#F0E5EE",
+    codeBg: "#F9F3F8",
+    border: "#E8DAE5",
+    borderStrong: "#D9C3D5",
+    divider: "#EFE4ED",
+    text: "#241722",
+    bodyText: "#362533",
+    textSecondary: "#685164",
+    muted: "#7D6378",
+    placeholder: "#A2899D",
+
+    focusRing: "rgba(196, 37, 107, 0.16)",
+    info: "#C4256B",
+    infoSoft: "#FCEFF5",
+
+    swatch: "#C4256B",
+    swatchCanvas: "#F7EFF5",
+    swatchSurface: "#1E141E",
+
+    darkSurface: {
+      primary: "#EC5F9C",
+      primaryHover: "#F277AC",
+      primaryActive: "#DA4888",
+      primaryOnSoft: "#F484B4",
+      primaryText: "#1E0914",
+      appBg: "#110B11",
+      windowBg: "#150F16",
+      panelBg: "#150F16",
+      cardBg: "#1D151E",
+      inputBg: "#1D151E",
+      mutedBg: "#261C27",
+      codeBg: "#181119",
+      border: "#322433",
+      borderStrong: "#443246",
+      divider: "#261B27",
+      text: "#F7EFF6",
+      bodyText: "#E0D1DE",
+      textSecondary: "#AC96A9",
+      muted: "#927C8F",
+      placeholder: "#6D596A",
+      disabledText: "#564654",
+    },
+  },
+
   "jade-mist": {
     name: "jade-mist",
     label: "青瓷",
-    description: "清新青瓷色，默认主题。",
+    description: "中性白底搭配清新青瓷强调色。",
 
-    primary: "#3BA97C",
-    primaryHover: "#46B387",
-    primaryActive: "#339A70",
-    primarySoft: "#E9F7F0",
-    primaryBorder: "#C4E8D7",
-    primaryText: "#123529",
-    primaryOnSoft: "#23805D",
+    primary: "#2F966D",
+    primaryHover: "#3AA77C",
+    primaryActive: "#257D5A",
+    primarySoft: "#EAF7F1",
+    primaryBorder: "#C1E6D6",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#1F7453",
 
-    appBg: "#F7FAF8",
-    windowBg: "#F7FAF8",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF5F1",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(47, 150, 109, 0.16)",
+    info: "#2F966D",
+    infoSoft: "#EAF7F1",
 
-    border: "#E3EBE6",
-    borderStrong: "#D1DCD5",
-    divider: "#EDF2EE",
-    focusRing: "rgba(59, 169, 124, 0.16)",
-
-    text: "#1F2823",
-    bodyText: "#303B34",
-    textSecondary: "#5C6B62",
-    muted: "#63736A",
-    placeholder: "#79897F",
-    disabledText: "#B2BFB7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#3BA97C",
-    infoSoft: "#E9F7F0",
-
-    shadowWindow:
-      "0 12px 32px rgba(31, 42, 36, 0.12), 0 2px 6px rgba(31, 42, 36, 0.06)",
-    shadowPanel: "0 1px 2px rgba(31, 42, 36, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(31, 42, 36, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#3BA97C",
+    swatch: "#2F966D",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "coral-pulse": {
     name: "coral-pulse",
     label: "珊瑚红",
-    description: "使用珊瑚红作为默认强调色。",
+    description: "中性界面搭配温润珊瑚红强调色。",
 
-    primary: "#F08573",
-    primaryHover: "#F39686",
-    primaryActive: "#E47662",
-    primarySoft: "#FFEFEE",
-    primaryBorder: "#FFD8D5",
-    primaryText: "#4A2018",
-    primaryOnSoft: "#BA4F3C",
+    primary: "#DF5D4C",
+    primaryHover: "#E67061",
+    primaryActive: "#CC4B3A",
+    primarySoft: "#FDF0EE",
+    primaryBorder: "#F7CFC9",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#B83F30",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(223, 93, 76, 0.16)",
+    info: "#DF5D4C",
+    infoSoft: "#FDF0EE",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(240, 133, 115, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#FF6257",
-    infoSoft: "#FFEFEE",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#F08573",
+    swatch: "#DF5D4C",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "system-blue": {
     name: "system-blue",
     label: "系统蓝",
-    description: "使用 Windows 系统蓝作为强调色。",
+    description: "Windows 风格冷调蓝强调色。",
 
-    primary: "#5B8FC7",
-    primaryHover: "#6E9ECF",
-    primaryActive: "#4F81B8",
-    primarySoft: "#ECF2FF",
-    primaryBorder: "#CBDAFE",
-    primaryText: "#14283F",
-    primaryOnSoft: "#35679E",
+    primary: "#2563EB",
+    primaryHover: "#3B76F0",
+    primaryActive: "#1D4ED8",
+    primarySoft: "#EEF4FF",
+    primaryBorder: "#C7DBFE",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#1D4ED8",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(37, 99, 235, 0.16)",
+    info: "#2563EB",
+    infoSoft: "#EEF4FF",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(91, 143, 199, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#2F69FA",
-    infoSoft: "#ECF2FF",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#5B8FC7",
+    swatch: "#2563EB",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "lake-blue": {
     name: "lake-blue",
-    label: "深蓝",
-    description: "使用深蓝色作为强调色。",
+    label: "深湖蓝",
+    description: "沉稳灰调深蓝，专业而克制。",
 
-    primary: "#6C93BE",
-    primaryHover: "#7FA2C8",
-    primaryActive: "#5C84B1",
-    primarySoft: "#EDF2FC",
-    primaryBorder: "#C7D7F5",
-    primaryText: "#122A40",
-    primaryOnSoft: "#3B6A99",
+    primary: "#3D6FA8",
+    primaryHover: "#4B7EB8",
+    primaryActive: "#315D91",
+    primarySoft: "#EDF3FA",
+    primaryBorder: "#C4D7EE",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#2D598C",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(61, 111, 168, 0.16)",
+    info: "#3D6FA8",
+    infoSoft: "#EDF3FA",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(108, 147, 190, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#1D5FD6",
-    infoSoft: "#EDF2FC",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#6C93BE",
+    swatch: "#3D6FA8",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "indigo-spark": {
     name: "indigo-spark",
     label: "靛蓝",
-    description: "使用靛蓝色作为强调色。",
+    description: "明晰靛蓝强调色。",
 
-    primary: "#7D8CD9",
-    primaryHover: "#8E9BE0",
-    primaryActive: "#6F7ECF",
-    primarySoft: "#F1F0FD",
-    primaryBorder: "#D3D1F9",
-    primaryText: "#1D2145",
-    primaryOnSoft: "#5362C2",
+    primary: "#4F46E5",
+    primaryHover: "#635BEA",
+    primaryActive: "#4338CA",
+    primarySoft: "#F0EFFD",
+    primaryBorder: "#D0CEFA",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#4338CA",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
-
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(125, 140, 217, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(79, 70, 229, 0.16)",
     info: "#4F46E5",
-    infoSoft: "#F1F0FD",
+    infoSoft: "#F0EFFD",
 
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#7D8CD9",
+    swatch: "#4F46E5",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "purple-default": {
     name: "purple-default",
-    label: "紫色",
-    description: "使用紫色作为强调色。",
+    label: "罗兰紫",
+    description: "沉稳紫罗兰强调色。",
 
-    primary: "#9186D2",
-    primaryHover: "#A096DA",
-    primaryActive: "#8377C7",
-    primarySoft: "#F2EFFF",
-    primaryBorder: "#DBD2FF",
-    primaryText: "#271E4E",
-    primaryOnSoft: "#6656BE",
+    primary: "#7C3AED",
+    primaryHover: "#8D52F0",
+    primaryActive: "#6D28D9",
+    primarySoft: "#F3EFFE",
+    primaryBorder: "#DDD0FC",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#6D28D9",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(124, 58, 237, 0.16)",
+    info: "#7C3AED",
+    infoSoft: "#F3EFFE",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(145, 134, 210, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#6D4CFF",
-    infoSoft: "#F2EFFF",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#9186D2",
+    swatch: "#7C3AED",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "magenta-pop": {
     name: "magenta-pop",
     label: "洋红",
-    description: "使用洋红色作为强调色。",
+    description: "高对比洋红强调色。",
 
-    primary: "#C86D9C",
-    primaryHover: "#D281AB",
-    primaryActive: "#BA5F8D",
-    primarySoft: "#FCEDF6",
-    primaryBorder: "#F5C8E2",
-    primaryText: "#43152E",
-    primaryOnSoft: "#A64677",
+    primary: "#BE2677",
+    primaryHover: "#CD3888",
+    primaryActive: "#A31E65",
+    primarySoft: "#FCEEF5",
+    primaryBorder: "#F4C6DF",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#9C1C60",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(190, 38, 119, 0.16)",
+    info: "#BE2677",
+    infoSoft: "#FCEEF5",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(200, 109, 156, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#D6218C",
-    infoSoft: "#FCEDF6",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#C86D9C",
+    swatch: "#BE2677",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "rose-violet": {
     name: "rose-violet",
     label: "玫红",
-    description: "使用玫红色作为强调色。",
+    description: "柔和玫瑰粉强调色。",
 
-    primary: "#CE7B90",
-    primaryHover: "#D88FA2",
-    primaryActive: "#C0687E",
-    primarySoft: "#FCEEF4",
-    primaryBorder: "#F6C9DD",
-    primaryText: "#421A26",
-    primaryOnSoft: "#A95367",
+    primary: "#C2466B",
+    primaryHover: "#CE5A7D",
+    primaryActive: "#AC385A",
+    primarySoft: "#FCF0F4",
+    primaryBorder: "#F4CBD8",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#9F3253",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(194, 70, 107, 0.16)",
+    info: "#C2466B",
+    infoSoft: "#FCF0F4",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(206, 123, 144, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#DB2777",
-    infoSoft: "#FCEEF4",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#CE7B90",
+    swatch: "#C2466B",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "coral-orange": {
     name: "coral-orange",
-    label: "橙红",
-    description: "使用橙红色作为强调色。",
+    label: "赤橙",
+    description: "暖调赤橙强调色。",
 
-    primary: "#E0905E",
-    primaryHover: "#E6A075",
-    primaryActive: "#D5814C",
-    primarySoft: "#FDEEEA",
-    primaryBorder: "#F9D5CB",
-    primaryText: "#432309",
-    primaryOnSoft: "#B06328",
+    primary: "#D25E28",
+    primaryHover: "#DD6E3B",
+    primaryActive: "#B84F1E",
+    primarySoft: "#FDF1EB",
+    primaryBorder: "#F7D3C2",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#AC481A",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(210, 94, 40, 0.16)",
+    info: "#D25E28",
+    infoSoft: "#FDF1EB",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(224, 144, 94, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#E8552D",
-    infoSoft: "#FDEEEA",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#E0905E",
+    swatch: "#D25E28",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "amber-glow": {
     name: "amber-glow",
-    label: "琥珀色",
-    description: "使用琥珀色作为强调色。",
+    label: "琥珀金",
+    description: "内敛暖琥珀强调色。",
 
-    primary: "#D2A24E",
-    primaryHover: "#DAB163",
-    primaryActive: "#C59340",
-    primarySoft: "#F9F3E7",
-    primaryBorder: "#F0E0C2",
-    primaryText: "#3D2B06",
-    primaryOnSoft: "#96690B",
+    primary: "#B47812",
+    primaryHover: "#C4861C",
+    primaryActive: "#99640D",
+    primarySoft: "#FAF3E6",
+    primaryBorder: "#EEDBB7",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#8D5B0A",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(180, 120, 18, 0.16)",
+    info: "#B47812",
+    infoSoft: "#FAF3E6",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(210, 162, 78, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#C2820A",
-    infoSoft: "#F9F3E7",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#D2A24E",
+    swatch: "#B47812",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "lime-punch": {
     name: "lime-punch",
-    label: "青柠绿",
-    description: "使用青柠绿色作为强调色。",
+    label: "青柠",
+    description: "明快草绿强调色。",
 
-    primary: "#86B85C",
-    primaryHover: "#94C26D",
-    primaryActive: "#78A94F",
-    primarySoft: "#EDF5E7",
-    primaryBorder: "#D3E7C3",
-    primaryText: "#243509",
-    primaryOnSoft: "#5F8B2E",
+    primary: "#5B8E23",
+    primaryHover: "#699F2E",
+    primaryActive: "#4D791C",
+    primarySoft: "#F0F6E9",
+    primaryBorder: "#D2E5BC",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#477019",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(91, 142, 35, 0.16)",
+    info: "#5B8E23",
+    infoSoft: "#F0F6E9",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(134, 184, 92, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#4E9F0D",
-    infoSoft: "#EDF5E7",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#86B85C",
+    swatch: "#5B8E23",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "mint-green": {
     name: "mint-green",
     label: "薄荷绿",
-    description: "使用薄荷绿色作为强调色。",
+    description: "清透薄荷绿强调色。",
 
-    primary: "#45BD90",
-    primaryHover: "#57C79D",
-    primaryActive: "#3AAB80",
-    primarySoft: "#E8F6F0",
-    primaryBorder: "#C6E8DA",
-    primaryText: "#0E3524",
-    primaryOnSoft: "#1F8A62",
+    primary: "#1F9668",
+    primaryHover: "#2AA776",
+    primaryActive: "#197F57",
+    primarySoft: "#E9F7F1",
+    primaryBorder: "#BFE6D6",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#167550",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(31, 150, 104, 0.16)",
+    info: "#1F9668",
+    infoSoft: "#E9F7F1",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(69, 189, 144, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#1BA36B",
-    infoSoft: "#E8F6F0",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#45BD90",
+    swatch: "#1F9668",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 
   "teal-fresh": {
     name: "teal-fresh",
-    label: "青绿色",
-    description: "使用青绿色作为强调色。",
+    label: "苍青",
+    description: "克制青碧强调色。",
 
-    primary: "#45A29A",
-    primaryHover: "#57AFA8",
-    primaryActive: "#3C938B",
-    primarySoft: "#E7F4F3",
-    primaryBorder: "#C3E4E1",
-    primaryText: "#0C3230",
-    primaryOnSoft: "#2A7D77",
+    primary: "#16847E",
+    primaryHover: "#1E9690",
+    primaryActive: "#12706B",
+    primarySoft: "#E8F5F4",
+    primaryBorder: "#BDE3E1",
+    primaryText: "#FFFFFF",
+    primaryOnSoft: "#0F6964",
 
-    appBg: "#F7F9FC",
-    windowBg: "#F7F9FC",
-    panelBg: "#FFFFFF",
-    cardBg: "#FFFFFF",
-    inputBg: "#FFFFFF",
-    mutedBg: "#EFF3F8",
+    ...T3_LIGHT_NEUTRALS,
+    focusRing: "rgba(22, 132, 126, 0.16)",
+    info: "#16847E",
+    infoSoft: "#E8F5F4",
 
-    border: "#E4E9F0",
-    borderStrong: "#D2DAE4",
-    divider: "#EDF0F5",
-    focusRing: "rgba(69, 162, 154, 0.16)",
-
-    text: "#212831",
-    bodyText: "#313943",
-    textSecondary: "#5F6B78",
-    muted: "#67737F",
-    placeholder: "#7B8793",
-    disabledText: "#B4BDC7",
-
-    success: "#168F73",
-    successSoft: "#E8F7F2",
-    warning: "#B45309",
-    warningSoft: "#FFF7E6",
-    danger: "#DC2626",
-    dangerSoft: "#FEF2F2",
-    info: "#0D9488",
-    infoSoft: "#E7F4F3",
-
-    shadowWindow:
-      "0 12px 32px rgba(33, 40, 49, 0.14), 0 2px 6px rgba(33, 40, 49, 0.07)",
-    shadowPanel: "0 1px 2px rgba(33, 40, 49, 0.04)",
-    shadowCardHover: "0 1px 2px rgba(33, 40, 49, 0.06)",
-    shadowSelected: "none",
-
-    swatch: "#45A29A",
+    swatch: "#16847E",
+    swatchCanvas: "#FAFAFA",
+    swatchSurface: "#18181B",
   },
 };
 
 export const CLIPLY_THEME_OPTIONS = Object.values(CLIPLY_THEMES);
 
-// 推荐首屏展示这几个，其余在“更多主题”里。
 export const RECOMMENDED_THEME_NAMES: CliplyThemeName[] = [
-  "jade-mist",
-  "mint-green",
-  "lake-blue",
-  "magenta-pop",
+  "t3-code",
+  "t3-grove",
+  "t3-ocean",
+  "t3-ember",
+  "t3-iris",
+  "t3-chat",
 ];
 
 export function isCliplyThemeName(value: unknown): value is CliplyThemeName {
@@ -798,6 +891,13 @@ export function getCliplyThemeWithAccent(
     return theme;
   }
 
+  // Also check against the light base primary so switching to dark mode keeps
+  // the theme's calibrated dark accent when the user hasn't customized it.
+  const baseLight = getCliplyTheme(name);
+  if (mode === "dark" && accent.toLowerCase() === baseLight.primary.toLowerCase()) {
+    return theme;
+  }
+
   const rgb = hexToRgb(accent);
   if (!rgb) {
     return theme;
@@ -810,14 +910,15 @@ export function getCliplyThemeWithAccent(
   return {
     ...theme,
     primary: accent,
-    primaryHover: mixHex(accent, "#000000", 0.12),
-    primaryActive: mixHex(accent, "#000000", 0.22),
-    primarySoft: mixHex(accent, "#FFFFFF", 0.9),
+    primaryHover: mixHex(accent, "#000000", 0.1),
+    primaryActive: mixHex(accent, "#000000", 0.2),
+    primarySoft: mixHex(accent, "#FFFFFF", 0.91),
     primaryBorder: mixHex(accent, "#FFFFFF", 0.72),
+    primaryBorderSelected: mixHex(accent, "#FFFFFF", 0.56),
     primaryText: readableTextForAccent(accent),
     primaryOnSoft: readableAccentOnLightSurface(accent),
-    focusRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18)`,
-    shadowSelected: `0 0 0 1px ${accent}, 0 8px 22px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.13)`,
+    focusRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`,
+    shadowSelected: `0 1px 2px rgba(0, 0, 0, 0.04)`,
     swatch: accent,
   };
 }
@@ -851,25 +952,26 @@ export function getCliplyThemeWithAutoTheme(
   if (mode === "dark") {
     return {
       ...accentTheme,
-      appBg: mixHex(accent, "#0B1120", 0.94),
-      windowBg: mixHex(accent, "#0F172A", 0.95),
-      panelBg: mixHex(accent, "#111C2E", 0.95),
-      cardBg: mixHex(accent, "#152238", 0.94),
-      mutedBg: mixHex(accent, "#111D31", 0.9),
-      border: mixHex(accent, "#334155", 0.86),
-      borderStrong: mixHex(accent, "#475569", 0.8),
-      divider: mixHex(accent, "#1E293B", 0.88),
+      appBg: mixHex(accent, "#060608", 0.95),
+      windowBg: mixHex(accent, "#0A0A0C", 0.95),
+      panelBg: mixHex(accent, "#0E0E12", 0.95),
+      cardBg: mixHex(accent, "#131318", 0.94),
+      mutedBg: mixHex(accent, "#1A1A20", 0.92),
+      border: mixHex(accent, "#2A2A32", 0.88),
+      borderStrong: mixHex(accent, "#3C3C46", 0.82),
+      divider: mixHex(accent, "#1D1D24", 0.9),
     };
   }
 
   return {
     ...accentTheme,
-    appBg: mixHex(accent, "#FFFFFF", 0.96),
-    windowBg: mixHex(accent, "#FFFFFF", 0.975),
-    mutedBg: mixHex(accent, "#FFFFFF", 0.93),
-    border: mixHex(accent, "#E7EAF1", 0.88),
-    borderStrong: mixHex(accent, "#D8DEE8", 0.82),
-    divider: mixHex(accent, "#EEF1F5", 0.9),
+    appBg: mixHex(accent, "#FCFCFC", 0.97),
+    windowBg: mixHex(accent, "#FAFAFA", 0.96),
+    panelBg: mixHex(accent, "#FAFAFA", 0.96),
+    mutedBg: mixHex(accent, "#F4F4F5", 0.95),
+    border: mixHex(accent, "#E4E4E7", 0.9),
+    borderStrong: mixHex(accent, "#D4D4D8", 0.85),
+    divider: mixHex(accent, "#ECECEF", 0.92),
   };
 }
 
@@ -958,7 +1060,22 @@ export function resolveInitialCliplyTheme(): CliplyThemeTokens {
   return getCliplyTheme(getStoredCliplyThemeName());
 }
 
+function rgbaOfHex(hex: string, alpha: number, fallback: string) {
+  const rgb = hexToRgb(hex);
+  if (!rgb) return fallback;
+  return `rgb(${rgb.r} ${rgb.g} ${rgb.b} / ${alpha})`;
+}
+
 export function cssVarsFromCliplyTheme(theme: CliplyThemeTokens): Record<string, string> {
+  const dark = isDarkTheme(theme);
+  const glassWindow = rgbaOfHex(theme.windowBg, dark ? 0.44 : 0.34, theme.windowBg);
+  const glassChrome = rgbaOfHex(theme.panelBg, dark ? 0.68 : 0.56, theme.panelBg);
+  const glassPane = rgbaOfHex(theme.panelBg, dark ? 0.56 : 0.36, theme.panelBg);
+  const glassPaneStrong = rgbaOfHex(theme.appBg, dark ? 0.68 : 0.48, theme.appBg);
+  const glassCard = rgbaOfHex(theme.cardBg, dark ? 0.76 : 0.62, theme.cardBg);
+  const glassSurface = rgbaOfHex(theme.panelBg, dark ? 0.74 : 0.66, theme.panelBg);
+  const glassControl = rgbaOfHex(theme.inputBg, dark ? 0.8 : 0.74, theme.inputBg);
+
   return {
     "--cliply-primary": theme.primary,
     "--cliply-primary-hover": theme.primaryHover,
@@ -976,6 +1093,20 @@ export function cssVarsFromCliplyTheme(theme: CliplyThemeTokens): Record<string,
     "--cliply-card-bg": theme.cardBg,
     "--cliply-input-bg": theme.inputBg,
     "--cliply-muted-bg": theme.mutedBg,
+
+    "--cliply-canvas": theme.windowBg,
+    "--cliply-surface": theme.appBg,
+    "--cliply-surface-raised": theme.cardBg,
+    "--cliply-surface-subtle": theme.panelBg,
+    "--cliply-code-bg": theme.codeBg ?? (dark ? "#0C0C0E" : "#FAFAFA"),
+
+    "--cliply-row-hover": dark
+      ? rgbaOfHex(theme.text, 0.055, "rgb(255 255 255 / 0.055)")
+      : rgbaOfHex(theme.cardBg, 0.56, "rgb(255 255 255 / 0.56)"),
+    "--cliply-row-selected": dark
+      ? rgbaOfHex(theme.text, 0.095, "rgb(255 255 255 / 0.095)")
+      : rgbaOfHex(theme.cardBg, 0.78, "rgb(255 255 255 / 0.78)"),
+    "--cliply-row-divider": dark ? "rgb(255 255 255 / 0.075)" : "rgb(24 24 27 / 0.085)",
 
     "--cliply-border": theme.border,
     "--cliply-border-strong": theme.borderStrong,
@@ -1003,11 +1134,21 @@ export function cssVarsFromCliplyTheme(theme: CliplyThemeTokens): Record<string,
     "--cliply-shadow-card-hover": theme.shadowCardHover,
     "--cliply-shadow-selected": theme.shadowSelected,
 
-    // Backward-compatible variables used by the current UI.
+    "--cliply-glass-window": glassWindow,
+    "--cliply-glass-chrome": glassChrome,
+    "--cliply-glass-pane": glassPane,
+    "--cliply-glass-pane-strong": glassPaneStrong,
+    "--cliply-glass-card": glassCard,
+    "--cliply-glass-surface": glassSurface,
+    "--cliply-glass-control": glassControl,
+    "--cliply-glass-edge": dark ? "rgb(255 255 255 / 0.08)" : "rgb(255 255 255 / 0.76)",
+    "--cliply-solid-fallback": theme.appBg,
+
+    // Backward-compatible variables used by components & tests
     "--cliply-bg": theme.appBg,
     "--cliply-bg-soft": theme.windowBg,
-    "--cliply-panel": theme.windowBg,
-    "--cliply-panel-strong": theme.panelBg,
+    "--cliply-panel": theme.panelBg,
+    "--cliply-panel-strong": theme.cardBg,
     "--cliply-card": theme.cardBg,
     "--cliply-card-solid": theme.cardBg,
     "--cliply-border-soft": theme.divider,
@@ -1031,18 +1172,38 @@ export function applyCliplyTheme(nameOrTheme: CliplyThemeName | CliplyThemeToken
   if (typeof document === "undefined") return;
 
   const theme = typeof nameOrTheme === "string" ? getCliplyTheme(nameOrTheme) : nameOrTheme;
-
+  const mode: CliplyResolvedThemeMode = isDarkTheme(theme) ? "dark" : "light";
   const root = document.documentElement;
   const vars = cssVarsFromCliplyTheme(theme);
-  suppressThemeTransitions(root);
+
+  const isCacheValid =
+    lastAppliedVars !== null &&
+    lastAppliedThemeMeta?.name === theme.name &&
+    lastAppliedThemeMeta.mode === mode &&
+    root.dataset.cliplyTheme === theme.name &&
+    root.dataset.theme === mode &&
+    root.style.getPropertyValue("--cliply-primary") === vars["--cliply-primary"] &&
+    Object.keys(vars).every((key) => lastAppliedVars![key] === vars[key]);
+
+  if (isCacheValid) {
+    return;
+  }
+
+  if (lastAppliedVars !== null) {
+    suppressThemeTransitions(root);
+  }
 
   for (const [key, value] of Object.entries(vars)) {
-    root.style.setProperty(key, value);
+    if (!lastAppliedVars || lastAppliedVars[key] !== value) {
+      root.style.setProperty(key, value);
+    }
   }
 
   root.dataset.cliplyTheme = theme.name;
-  root.dataset.theme = isDarkTheme(theme) ? "dark" : "light";
-  root.style.colorScheme = isDarkTheme(theme) ? "dark" : "light";
+  root.dataset.theme = mode;
+  root.style.colorScheme = mode;
+  lastAppliedVars = vars;
+  lastAppliedThemeMeta = { name: theme.name, mode };
 }
 
 function suppressThemeTransitions(root: HTMLElement) {
@@ -1074,14 +1235,12 @@ export function initializeCliplyTheme(): CliplyThemeTokens {
   return theme;
 }
 
-// 可选：用于设置页预览，不保存，仅临时应用。
 export function previewCliplyTheme(name: CliplyThemeName): CliplyThemeTokens {
   const theme = getCliplyTheme(name);
   applyCliplyTheme(theme);
   return theme;
 }
 
-// 可选：取消预览，恢复已保存主题。
 export function restoreStoredCliplyTheme(): CliplyThemeTokens {
   const theme = resolveInitialCliplyTheme();
   applyCliplyTheme(theme);
@@ -1125,65 +1284,52 @@ function readAutoThemeSourceColor(
 }
 
 function createDarkThemeTokens(theme: CliplyThemeTokens): CliplyThemeTokens {
-  const darkAccent = normalizeDefaultDarkAccent(theme.primary);
-  const rgb = hexToRgb(darkAccent) ?? { r: 124, g: 92, b: 255 };
-  const isDefaultPurple = darkAccent === "#7C5CFF";
-  const isBrandCoral = theme.name === "coral-pulse";
+  const surfaces = theme.darkSurface ?? T3_DARK_NEUTRALS;
+  const darkAccent = surfaces.primary ?? normalizeDefaultDarkAccent(theme.primary);
+  const rgb = hexToRgb(darkAccent) ?? { r: 52, g: 107, b: 241 };
+  const primaryText = surfaces.primaryText ?? readableTextForAccent(darkAccent);
 
   return {
     ...theme,
     primary: darkAccent,
-    primaryHover: isBrandCoral
-      ? "#FF7066"
-      : isDefaultPurple
-        ? "#8B6DFF"
-        : mixHex(darkAccent, "#FFFFFF", 0.08),
-    primaryActive: isBrandCoral
-      ? "#F75A50"
-      : isDefaultPurple
-        ? "#6D4CFF"
-        : mixHex(darkAccent, "#000000", 0.12),
-    primarySoft: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`,
-    primaryBorder: isDefaultPurple
-      ? "rgba(167, 139, 250, 0.55)"
-      : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.55)`,
-    primaryBorderSelected: isDefaultPurple
-      ? "rgba(167, 139, 250, 0.75)"
-      : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.72)`,
-    // Dark accents are light, so filled controls take dark text (Fluent).
-    primaryText: "#10151A",
-    primaryOnSoft: darkAccent,
+    primaryHover: surfaces.primaryHover ?? mixHex(darkAccent, "#FFFFFF", 0.1),
+    primaryActive: surfaces.primaryActive ?? mixHex(darkAccent, "#000000", 0.12),
+    primarySoft: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`,
+    primaryBorder: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.44)`,
+    primaryBorderSelected: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.62)`,
+    primaryText,
+    primaryOnSoft: surfaces.primaryOnSoft ?? normalizeReadableDarkText(darkAccent, surfaces.cardBg),
     swatch: darkAccent,
-    appBg: "#151B18",
-    windowBg: "#171E1B",
-    panelBg: "#1D2421",
-    cardBg: "#1D2421",
-    inputBg: "#191F1C",
-    mutedBg: "#262E2A",
-    border: "rgba(255, 255, 255, 0.09)",
-    borderStrong: "rgba(255, 255, 255, 0.16)",
-    divider: "rgba(255, 255, 255, 0.055)",
-    text: "#F1F5F2",
-    bodyText: "#DDE4E0",
-    textSecondary: "#9AAAA1",
-    muted: "#7B8981",
-    placeholder: "#7B8981",
-    disabledText: "#5C6B63",
-    focusBorder: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.6)`,
-    focusRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`,
-    success: "#3DD0AC",
-    successSoft: "rgba(61, 208, 172, 0.14)",
-    warning: "#D29922",
-    warningSoft: "rgba(245, 158, 11, 0.16)",
-    danger: "#F85149",
+    appBg: surfaces.appBg,
+    windowBg: surfaces.windowBg,
+    panelBg: surfaces.panelBg,
+    cardBg: surfaces.cardBg,
+    inputBg: surfaces.inputBg,
+    mutedBg: surfaces.mutedBg,
+    codeBg: surfaces.codeBg,
+    border: surfaces.border,
+    borderStrong: surfaces.borderStrong,
+    divider: surfaces.divider,
+    text: surfaces.text,
+    bodyText: surfaces.bodyText,
+    textSecondary: surfaces.textSecondary,
+    muted: surfaces.muted,
+    placeholder: surfaces.placeholder,
+    disabledText: surfaces.disabledText,
+    focusBorder: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.65)`,
+    focusRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18)`,
+    success: "#34D399",
+    successSoft: "rgba(16, 185, 129, 0.14)",
+    warning: "#FBBF24",
+    warningSoft: "rgba(245, 158, 11, 0.15)",
+    danger: "#F87171",
     dangerSoft: "rgba(239, 68, 68, 0.16)",
-    info: "#4493F8",
-    infoSoft: "rgba(37, 99, 235, 0.18)",
-    shadowWindow:
-      "0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3)",
-    shadowPanel: "0 1px 2px rgba(0, 0, 0, 0.28)",
-    shadowCardHover: "0 1px 2px rgba(0, 0, 0, 0.34)",
-    shadowSelected: "none",
+    info: "#60A5FA",
+    infoSoft: "rgba(59, 130, 246, 0.16)",
+    shadowWindow: "0 24px 64px -16px rgba(0, 0, 0, 0.72), 0 2px 8px rgba(0, 0, 0, 0.42)",
+    shadowPanel: "0 1px 2px rgba(0, 0, 0, 0.36)",
+    shadowCardHover: "0 1px 3px rgba(0, 0, 0, 0.4)",
+    shadowSelected: "0 1px 2px rgba(0, 0, 0, 0.35)",
   };
 }
 
@@ -1194,29 +1340,23 @@ function withDarkAccent(theme: CliplyThemeTokens, accent: string): CliplyThemeTo
     return theme;
   }
 
-  const isDefaultPurple = darkAccent === "#7C5CFF";
   return {
     ...theme,
     primary: darkAccent,
-    primaryHover: isDefaultPurple ? "#8B6DFF" : mixHex(darkAccent, "#FFFFFF", 0.08),
-    primaryActive: isDefaultPurple ? "#6D4CFF" : mixHex(darkAccent, "#000000", 0.12),
-    primarySoft: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`,
-    primaryBorder: isDefaultPurple
-      ? "rgba(167, 139, 250, 0.55)"
-      : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.55)`,
-    primaryBorderSelected: isDefaultPurple
-      ? "rgba(167, 139, 250, 0.75)"
-      : `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.72)`,
+    primaryHover: mixHex(darkAccent, "#FFFFFF", 0.1),
+    primaryActive: mixHex(darkAccent, "#000000", 0.12),
+    primarySoft: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`,
+    primaryBorder: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.44)`,
+    primaryBorderSelected: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.62)`,
     primaryText: readableTextForAccent(darkAccent),
+    primaryOnSoft: normalizeReadableDarkText(darkAccent, theme.cardBg),
     focusBorder: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.65)`,
     focusRing: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.18)`,
-    shadowSelected: `0 0 0 1px rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.28)`,
+    shadowSelected: `0 1px 2px rgba(0, 0, 0, 0.35)`,
     swatch: darkAccent,
   };
 }
 
-/// True WCAG relative luminance (gamma-corrected), unlike the cheap weighted
-/// average used for rough accent-tone checks.
 function wcagLuminance(rgb: { r: number; g: number; b: number }) {
   const channel = (value: number) => {
     const c = value / 255;
@@ -1238,29 +1378,39 @@ function contrastRatio(a: string, b: string) {
   return (Math.max(lumA, lumB) + 0.05) / (Math.min(lumA, lumB) + 0.05);
 }
 
-// Reference surface the dark-mode accent has to stay legible against: the dark
-// card colour, warmed slightly to stand in for the translucent accent wash.
-const DARK_SURFACE_REFERENCE = "#262E2A";
+const DARK_SURFACE_REFERENCE = "#18181B";
 
 function normalizeDefaultDarkAccent(accent: string) {
   const normalized = normalizeHexColor(accent);
   if (!normalized) {
-    return "#5FA8EE";
+    return "#346BF1";
   }
 
-  // On dark surfaces the accent is both a filled-button background (with dark
-  // text) and an on-surface text colour, so lighten any hue until it clears
-  // both. Hardcoding a couple of hues left every other theme broken in dark.
-  if (contrastRatio(normalized, DARK_SURFACE_REFERENCE) >= 4.8) {
+  if (contrastRatio(normalized, DARK_SURFACE_REFERENCE) >= 4.5) {
     return normalized;
   }
   for (let amount = 0.04; amount <= 0.9; amount += 0.04) {
     const candidate = mixHex(normalized, "#FFFFFF", amount);
-    if (contrastRatio(candidate, DARK_SURFACE_REFERENCE) >= 4.8) {
+    if (contrastRatio(candidate, DARK_SURFACE_REFERENCE) >= 4.5) {
       return candidate;
     }
   }
   return mixHex(normalized, "#FFFFFF", 0.9);
+}
+
+function normalizeReadableDarkText(accent: string, surface: string) {
+  const normalized = normalizeHexColor(accent);
+  if (!normalized) return "#93C5FD";
+  if (contrastRatio(normalized, surface) >= 4.8) {
+    return normalized;
+  }
+  for (let amount = 0.08; amount <= 0.85; amount += 0.06) {
+    const candidate = mixHex(normalized, "#FFFFFF", amount);
+    if (contrastRatio(candidate, surface) >= 4.8) {
+      return candidate;
+    }
+  }
+  return mixHex(normalized, "#FFFFFF", 0.85);
 }
 
 function isDarkTheme(theme: CliplyThemeTokens) {
@@ -1349,8 +1499,8 @@ function mixHex(from: string, to: string, amount: number) {
 
 function readableTextForAccent(accent: string) {
   const lightContrast = contrastRatio(accent, "#FFFFFF");
-  const darkContrast = contrastRatio(accent, "#14161A");
-  return lightContrast >= darkContrast ? "#FFFFFF" : "#14161A";
+  const darkContrast = contrastRatio(accent, "#121316");
+  return lightContrast >= darkContrast ? "#FFFFFF" : "#121316";
 }
 
 function readableAccentOnLightSurface(accent: string) {

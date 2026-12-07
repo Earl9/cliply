@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub struct ModernUpdateDownloadRequest {
     pub url: String,
     pub sha256: String,
+    #[serde(default)]
+    pub signature: String,
     pub file_name: String,
 }
 

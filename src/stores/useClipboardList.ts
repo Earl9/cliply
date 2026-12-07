@@ -5,27 +5,20 @@ import type { ClipboardFilter, ClipboardItem } from "@/lib/clipboardTypes";
 
 type ListMutation = (items: ClipboardItem[]) => ClipboardItem[];
 const listError = "无法读取剪贴板历史记录，请稍后重试";
+const emptyItems: ClipboardItem[] = [];
 
-function compareItems(left: ClipboardItem, right: ClipboardItem) {
-  if (left.isPinned !== right.isPinned) return left.isPinned ? -1 : 1;
-  const leftTime = Date.parse(left.copiedAt);
-  const rightTime = Date.parse(right.copiedAt);
-  return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime
-    ? rightTime - leftTime
-    : right.copiedAt.localeCompare(left.copiedAt);
-}
+import { sortClipboardItems, type ClipboardSortOrder } from "@/lib/clipboardOrder";
 
-function sortItems(items: ClipboardItem[]) {
-  return [...items].sort(compareItems);
-}
-
-export function useClipboardList(limit: number) {
+export function useClipboardList(limit: number, order: ClipboardSortOrder = "pinned") {
+  const sortItems = useCallback((items: ClipboardItem[]) => sortClipboardItems(items, order), [order]);
   const [allItems, setAllItems] = useState<ClipboardItem[]>([]);
   const [filteredItems, setFilteredItems] = useState<ClipboardItem[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ClipboardFilter>("all");
   const [allLoading, setAllLoading] = useState(isTauri());
   const [filteredLoading, setFilteredLoading] = useState(false);
+  const requestKey = JSON.stringify([order, limit]);
+  const [loadedRequestKey, setLoadedRequestKey] = useState(requestKey);
   const [allError, setAllError] = useState<string | null>(null);
   const [filteredError, setFilteredError] = useState<string | null>(null);
   const [fullRefreshToken, setFullRefreshToken] = useState(0);
@@ -33,7 +26,8 @@ export function useClipboardList(limit: number) {
   const allJournal = useRef<ListMutation[] | null>(null);
   const filteredJournal = useRef<ListMutation[] | null>(null);
   const pendingRemovals = useRef(new Map<string, string>());
-  const viewKey = JSON.stringify([query, filter]);
+  const viewKey = JSON.stringify([query, filter, order, limit]);
+  const [loadedFilteredKey, setLoadedFilteredKey] = useState<string | null>(null);
   const currentView = useRef({ viewKey, filter, limit });
   useEffect(() => { currentView.current = { viewKey, filter, limit }; }, [viewKey, filter, limit]);
 
@@ -57,22 +51,22 @@ export function useClipboardList(limit: number) {
     let cancelled = false;
     const journal: ListMutation[] = [];
     allJournal.current = journal;
-    listClipboardItems({ query: "", filter: "all", limit })
+    listClipboardItems({ query: "", filter: "all", limit, order })
       .then((items) => {
         if (cancelled) return;
-        setAllItems(withoutPending(journal.reduce((snapshot, mutation) => mutation(snapshot), items)));
+        setAllItems(sortItems(withoutPending(journal.reduce((snapshot, mutation) => mutation(snapshot), items))));
         setAllError(null);
       })
       .catch(() => { if (!cancelled) setAllError(listError); })
       .finally(() => {
-        if (!cancelled) setAllLoading(false);
+        if (!cancelled) { setAllLoading(false); setLoadedRequestKey(requestKey); }
         if (allJournal.current === journal) allJournal.current = null;
       });
     return () => {
       cancelled = true;
       if (allJournal.current === journal) allJournal.current = null;
     };
-  }, [fullRefreshToken, limit, withoutPending]);
+  }, [fullRefreshToken, limit, order, requestKey, sortItems, withoutPending]);
 
   const isDefaultView = query === "" && filter === "all";
   useEffect(() => {
@@ -81,14 +75,19 @@ export function useClipboardList(limit: number) {
     const journal: ListMutation[] = [];
     filteredJournal.current = journal;
     setFilteredLoading(true);
-    listClipboardItems({ query, filter, limit })
+    listClipboardItems({ query, filter, limit, order })
       .then((items) => {
         if (cancelled) return;
-        setFilteredItems(withoutPending(journal.reduce((snapshot, mutation) => mutation(snapshot), items)));
+        setFilteredItems(sortItems(withoutPending(journal.reduce((snapshot, mutation) => mutation(snapshot), items))));
         setFilteredError(null);
+        setLoadedFilteredKey(viewKey);
       })
       .catch(() => {
-        if (!cancelled) { setFilteredError(listError); setFilteredItems([]); }
+        if (!cancelled) {
+          setFilteredError(listError);
+          setFilteredItems([]);
+          setLoadedFilteredKey(viewKey);
+        }
       })
       .finally(() => {
         if (!cancelled) setFilteredLoading(false);
@@ -98,7 +97,7 @@ export function useClipboardList(limit: number) {
       cancelled = true;
       if (filteredJournal.current === journal) filteredJournal.current = null;
     };
-  }, [isDefaultView, query, filter, limit, filteredRefreshToken, fullRefreshToken, withoutPending]);
+  }, [isDefaultView, query, filter, limit, order, sortItems, viewKey, filteredRefreshToken, fullRefreshToken, withoutPending]);
 
   const upsertItem = useCallback((updatedItem: ClipboardItem) => {
     if (pendingRemovals.current.has(updatedItem.id)) return false;
@@ -108,7 +107,7 @@ export function useClipboardList(limit: number) {
     ]).slice(0, Math.max(1, maxItems)));
     refreshFiltered();
     return true;
-  }, [mutateAll, refreshFiltered]);
+  }, [mutateAll, refreshFiltered, sortItems]);
 
   const patchPinnedItem = useCallback((id: string, updatedItem: ClipboardItem | null) => {
     const patch: ListMutation = (items) => sortItems(items.map((item) =>
@@ -116,7 +115,7 @@ export function useClipboardList(limit: number) {
     mutateAll(patch);
     const pinnedOnly = currentView.current.filter === "pinned";
     mutateFiltered((items) => patch(items).filter((item) => !pinnedOnly || item.isPinned));
-  }, [mutateAll, mutateFiltered]);
+  }, [mutateAll, mutateFiltered, sortItems]);
 
   const beginRemoval = useCallback((id: string) => {
     pendingRemovals.current.set(id, currentView.current.viewKey);
@@ -143,13 +142,16 @@ export function useClipboardList(limit: number) {
     mutateAll(restore);
     if (originalView === currentView.current.viewKey) mutateFiltered(restore);
     else refreshFiltered();
-  }, [mutateAll, mutateFiltered, refreshAll, refreshFiltered]);
+  }, [mutateAll, mutateFiltered, refreshAll, refreshFiltered, sortItems]);
 
+  const matchesView = isDefaultView ? loadedRequestKey === requestKey : loadedFilteredKey === viewKey;
+  const items = isDefaultView ? allItems : filteredItems;
+  const error = isDefaultView ? allError : filteredError;
   return {
-    allItems, visibleItems: isDefaultView ? allItems : filteredItems,
+    allItems, visibleItems: matchesView && !error ? items : emptyItems,
     query, setQuery, filter, setFilter,
-    loading: isDefaultView ? allLoading : filteredLoading,
-    listErrorMessage: isDefaultView ? allError : filteredError,
+    loading: !matchesView || (isDefaultView ? allLoading : filteredLoading),
+    listErrorMessage: matchesView ? error : null,
     refreshAll, upsertItem, patchPinnedItem, beginRemoval, commitRemoval, rollbackRemoval,
   };
 }

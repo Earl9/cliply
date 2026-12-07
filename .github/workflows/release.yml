@@ -10,325 +10,65 @@ permissions:
 
 jobs:
   release:
-    name: Build signed Windows release
+    name: CPUI Windows 签名发布
     runs-on: windows-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install dependencies
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            apps/cliply-installer/src-tauri -> target
+      - name: 安装发布签名工具
         run: npm ci
-
-      - name: Build signed Tauri bundles
-        id: tauri
-        uses: tauri-apps/tauri-action@v0.6.2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Cliply ${{ github.ref_name }}"
-          releaseBody: |
-            For manual installation, download `Cliply_*_x64-modern-installer.exe`.
-
-            Cliply's in-app update flow downloads the Modern Installer listed in `latest.json`, verifies SHA256, and launches it in update mode.
-
-            `Cliply_*_x64-setup.exe` and `.sig` are retained as signed NSIS fallback assets.
-
-            See CHANGELOG.md for release notes.
-          releaseDraft: true
-          prerelease: false
-          args: --bundles nsis
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
-
-      - name: Normalize GitHub Release metadata
-        uses: actions/github-script@v7
-        env:
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
-        with:
-          script: |
-            const releaseId = Number(process.env.RELEASE_ID);
-            if (!releaseId) {
-              throw new Error("Missing release id from tauri-action");
-            }
-
-            const { owner, repo } = context.repo;
-            const tagName = process.env.GITHUB_REF_NAME;
-            await github.rest.repos.updateRelease({
-              owner,
-              repo,
-              release_id: releaseId,
-              tag_name: tagName,
-              target_commitish: context.sha,
-              name: `Cliply ${tagName}`,
-              body: [
-                "For manual installation, download `Cliply_*_x64-modern-installer.exe`.",
-                "",
-                "Cliply's in-app update flow downloads the Modern Installer listed in `latest.json`, verifies SHA256, and launches it in update mode.",
-                "",
-                "`Cliply_*_x64-setup.exe` and `.sig` are retained as signed NSIS fallback assets.",
-                "",
-                "See CHANGELOG.md for release notes.",
-              ].join("\n"),
-              draft: true,
-              prerelease: false,
-            });
-
-      - name: Install modern installer dependencies
-        run: npm ci --prefix apps/cliply-installer
-
-      - name: Prepare modern installer payload
+      - name: 构建原生主程序和安装器
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/prepare-modern-installer-payload.ps1
-
-      - name: Build modern installer
-        working-directory: apps/cliply-installer
-        run: npm run tauri -- build --no-bundle
-
-      - name: Stage modern installer release asset
+        run: ./scripts/build-modern-installer-app.ps1
+      - name: 准备安装器并验证发布版本
         shell: pwsh
         run: |
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          $assetDir = Join-Path $PWD "release-assets"
-          New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
-          $source = Join-Path $PWD "apps\cliply-installer\src-tauri\target\release\cliply-modern-installer.exe"
-          $target = Join-Path $assetDir "Cliply_${version}_x64-modern-installer.exe"
-          Copy-Item -Path $source -Destination $target -Force
-          Get-FileHash -Algorithm SHA256 $target | Format-List
-
-      - name: Upload modern installer to GitHub Release
-        uses: actions/github-script@v7
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "发布标签与 package.json 版本不一致" }
+          New-Item -ItemType Directory -Path release-assets -Force | Out-Null
+          Copy-Item -LiteralPath apps/cliply-installer/src-tauri/target/release/cliply-modern-installer.exe -Destination "release-assets/Cliply_${version}_x64-modern-installer.exe"
+      - name: 签名并生成原生更新清单
+        shell: pwsh
         env:
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
-          ASSET_DIR: release-assets
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          npm run signer -- sign "release-assets/Cliply_${version}_x64-modern-installer.exe"
+          if ($LASTEXITCODE -ne 0) { throw "安装器签名失败" }
+          node scripts/create-native-update-manifest.mjs release-assets
+          if ($LASTEXITCODE -ne 0) { throw "更新清单验证失败" }
+      - name: 上传并发布
+        uses: actions/github-script@v7
         with:
           script: |
             const fs = require("fs");
-            const crypto = require("crypto");
             const path = require("path");
-
-            const releaseId = Number(process.env.RELEASE_ID);
-            if (!releaseId) {
-              throw new Error("Missing release id from tauri-action");
-            }
-
-            const assetDir = process.env.ASSET_DIR;
             const { owner, repo } = context.repo;
-            const tagName = process.env.GITHUB_REF_NAME;
-            const existingAssets = await github.paginate(github.rest.repos.listReleaseAssets, {
-              owner,
-              repo,
-              release_id: releaseId,
-            });
-            let modernInstallerAsset = null;
-            let modernInstallerSha256 = null;
-
-            for (const fileName of fs.readdirSync(assetDir)) {
-              const filePath = path.join(assetDir, fileName);
-              const stat = fs.statSync(filePath);
-              if (!stat.isFile()) {
-                continue;
-              }
-
-              const existing = existingAssets.find((asset) => asset.name === fileName);
-              if (existing) {
-                await github.rest.repos.deleteReleaseAsset({
-                  owner,
-                  repo,
-                  asset_id: existing.id,
-                });
-              }
-
-              const data = fs.readFileSync(filePath);
-              const upload = await github.rest.repos.uploadReleaseAsset({
-                owner,
-                repo,
-                release_id: releaseId,
-                name: fileName,
-                data,
-                headers: {
-                  "content-type": "application/octet-stream",
-                  "content-length": stat.size,
-                },
-              });
-
-              if (fileName.endsWith("_x64-modern-installer.exe")) {
-                modernInstallerAsset = upload.data;
-                modernInstallerSha256 = crypto.createHash("sha256").update(data).digest("hex");
-              }
+            const tag = process.env.GITHUB_REF_NAME;
+            const manifest = JSON.parse(fs.readFileSync("release-assets/latest.json", "utf8"));
+            const fileName = manifest.modernInstaller.name;
+            const files = [fileName, `${fileName}.sig`, "latest.json"];
+            for (const name of files) if (!fs.statSync(path.join("release-assets", name)).isFile()) throw new Error(`缺少发布文件 ${name}`);
+            let release;
+            try { release = (await github.rest.repos.getReleaseByTag({ owner, repo, tag })).data; }
+            catch (error) { if (error.status !== 404) throw error; }
+            const metadata = { owner, repo, tag_name: tag, name: `Cliply ${tag}`, body: "下载 Modern Installer 安装或更新。原生 CPUI 版本无需 WebView2，更新时保留用户数据，并校验发布者签名与 SHA256。\n\n详见 CHANGELOG.md。", draft: true, prerelease: false };
+            release = release ? (await github.rest.repos.updateRelease({ ...metadata, release_id: release.id })).data : (await github.rest.repos.createRelease(metadata)).data;
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id: release.id });
+            for (const name of files) {
+              const existing = assets.find(asset => asset.name === name);
+              if (existing) await github.rest.repos.deleteReleaseAsset({ owner, repo, asset_id: existing.id });
+              const data = fs.readFileSync(path.join("release-assets", name));
+              await github.rest.repos.uploadReleaseAsset({ owner, repo, release_id: release.id, name, data, headers: { "content-type": name.endsWith(".json") ? "application/json" : "application/octet-stream", "content-length": data.length } });
             }
-
-            if (!modernInstallerAsset || !modernInstallerSha256) {
-              throw new Error("Modern installer asset was not uploaded");
-            }
-
-            const latestAsset = existingAssets.find((asset) => asset.name === "latest.json");
-            if (!latestAsset) {
-              throw new Error("latest.json was not created by tauri-action");
-            }
-
-            const latestResponse = await github.request({
-              method: "GET",
-              url: `/repos/${owner}/${repo}/releases/assets/${latestAsset.id}`,
-              headers: {
-                accept: "application/octet-stream",
-              },
-            });
-            const latestRaw =
-              typeof latestResponse.data === "string"
-                ? latestResponse.data
-                : Buffer.from(
-                    latestResponse.data instanceof ArrayBuffer
-                      ? new Uint8Array(latestResponse.data)
-                      : latestResponse.data,
-                  ).toString("utf8");
-            const latestJson = JSON.parse(latestRaw);
-            const release = await github.rest.repos.getRelease({
-              owner,
-              repo,
-              release_id: releaseId,
-            });
-            const version = String(latestJson.version || tagName).replace(/^v/i, "");
-            const publishedAt =
-              latestJson.published_at ||
-              latestJson.pub_date ||
-              release.data.published_at ||
-              release.data.created_at ||
-              new Date().toISOString();
-            const notes = latestJson.notes || release.data.body || "";
-            const stableAssetUrl = (assetName) =>
-              `https://github.com/${owner}/${repo}/releases/download/${encodeURIComponent(tagName)}/${encodeURIComponent(assetName)}`;
-            const assetNameFromUrl = (value) => {
-              try {
-                return path.posix.basename(new URL(value).pathname);
-              } catch {
-                return path.posix.basename(String(value || ""));
-              }
-            };
-            const stablePlatforms = Object.fromEntries(
-              Object.entries(latestJson.platforms || {}).map(([platform, info]) => {
-                if (!info || typeof info !== "object" || !info.url) {
-                  return [platform, info];
-                }
-                const assetName = assetNameFromUrl(info.url);
-                return [
-                  platform,
-                  {
-                    ...info,
-                    url: assetName ? stableAssetUrl(assetName) : info.url,
-                  },
-                ];
-              }),
-            );
-
-            const mergedLatestJson = {
-              ...latestJson,
-              version,
-              notes,
-              published_at: publishedAt,
-              platforms: stablePlatforms,
-              modernInstaller: {
-                version,
-                notes,
-                published_at: publishedAt,
-                name: modernInstallerAsset.name,
-                url: stableAssetUrl(modernInstallerAsset.name),
-                sha256: modernInstallerSha256,
-              },
-            };
-            const latestBytes = Buffer.from(`${JSON.stringify(mergedLatestJson, null, 2)}\n`);
-
-            await github.rest.repos.deleteReleaseAsset({
-              owner,
-              repo,
-              asset_id: latestAsset.id,
-            });
-
-            await github.rest.repos.uploadReleaseAsset({
-              owner,
-              repo,
-              release_id: releaseId,
-              name: "latest.json",
-              data: latestBytes,
-              headers: {
-                "content-type": "application/json",
-                "content-length": latestBytes.length,
-              },
-            });
-
-      - name: Publish GitHub Release
-        uses: actions/github-script@v7
-        env:
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
-        with:
-          script: |
-            const releaseId = Number(process.env.RELEASE_ID);
-            if (!releaseId) {
-              throw new Error("Missing release id from tauri-action");
-            }
-
-            const { owner, repo } = context.repo;
-            const tagName = process.env.GITHUB_REF_NAME;
-            const version = tagName.replace(/^v/i, "");
-            const requiredAssets = [
-              `Cliply_${version}_x64-modern-installer.exe`,
-              `Cliply_${version}_x64-setup.exe`,
-              `Cliply_${version}_x64-setup.exe.sig`,
-              "latest.json",
-            ];
-            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
-              owner,
-              repo,
-              release_id: releaseId,
-            });
-            const assetNames = new Set(assets.map((asset) => asset.name));
-
-            for (const assetName of requiredAssets) {
-              if (!assetNames.has(assetName)) {
-                throw new Error(`Missing release asset: ${assetName}`);
-              }
-            }
-
-            const latestAsset = assets.find((asset) => asset.name === "latest.json");
-            const latestResponse = await github.request({
-              method: "GET",
-              url: `/repos/${owner}/${repo}/releases/assets/${latestAsset.id}`,
-              headers: {
-                accept: "application/octet-stream",
-              },
-            });
-            const latestRaw =
-              typeof latestResponse.data === "string"
-                ? latestResponse.data
-                : Buffer.from(
-                    latestResponse.data instanceof ArrayBuffer
-                      ? new Uint8Array(latestResponse.data)
-                      : latestResponse.data,
-                  ).toString("utf8");
-            const latestJson = JSON.parse(latestRaw);
-            if (!latestJson.modernInstaller?.url || !latestJson.modernInstaller?.sha256) {
-              throw new Error("latest.json is missing modernInstaller url or sha256");
-            }
-
-            await github.rest.repos.updateRelease({
-              owner,
-              repo,
-              release_id: releaseId,
-              tag_name: tagName,
-              target_commitish: context.sha,
-              name: `Cliply ${tagName}`,
-              draft: false,
-              prerelease: false,
-            });
+            await github.rest.repos.updateRelease({ owner, repo, release_id: release.id, draft: false });

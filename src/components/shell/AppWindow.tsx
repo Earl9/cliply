@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { ClipboardDetailPane } from "@/components/clipboard/ClipboardDetailPane";
+import { QuickPastePanel } from "@/components/clipboard/QuickPastePanel";
 import { ClipboardList } from "@/components/clipboard/ClipboardList";
 import {
   ClipboardSearchBar,
@@ -51,7 +52,9 @@ import type {
   ClipboardItem,
 } from "@/lib/clipboardTypes";
 import { checkCliplyUpdate } from "@/lib/updateService";
-import { hideMainWindow, toggleAlwaysOnTop } from "@/lib/windowAdapter";
+import { trackEventListeners } from "@/lib/eventListeners";
+import { hideMainWindow, toggleAlwaysOnTop, type WindowPresentation } from "@/lib/windowAdapter";
+import { useWindowPresentation } from "@/stores/useWindowPresentation";
 import {
   applyCliplyTheme,
   resolveCliplyThemeFromSettings,
@@ -60,16 +63,24 @@ import {
 import { useClipboardStore } from "@/stores/clipboardStore";
 import { useUiStore } from "@/stores/uiStore";
 
-const SettingsDialog = lazy(() =>
+const loadSettingsDialog = () =>
   import("@/components/settings/SettingsDialog").then((module) => ({
     default: module.SettingsDialog,
-  })),
-);
-const AboutDialog = lazy(() =>
+  }));
+const loadAboutDialog = () =>
   import("@/components/settings/AboutDialog").then((module) => ({
     default: module.AboutDialog,
-  })),
-);
+  }));
+
+const SettingsDialog = lazy(loadSettingsDialog);
+const AboutDialog = lazy(loadAboutDialog);
+
+const preloadSettingsDialog = () => {
+  void loadSettingsDialog();
+};
+const preloadAboutDialog = () => {
+  void loadAboutDialog();
+};
 
 function shouldAllowNativeContextMenu(target: EventTarget | null) {
   const selection = window.getSelection();
@@ -106,10 +117,10 @@ function shouldRunAutoUpdateCheck(
 
 function DialogLoadingFallback({ label }: { label: string }) {
   return (
-    <div className="cliply-overlay absolute inset-0 z-30 grid place-items-center bg-black/35 px-6">
+    <div className="cliply-overlay absolute inset-0 z-30 grid place-items-center bg-black/40 px-6">
       <div
         role="status"
-        className="cliply-dialog rounded-[8px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-panel-strong)] px-4 py-3 text-sm text-[color:var(--cliply-muted)] shadow-[var(--cliply-shadow-dialog)]"
+        className="cliply-dialog rounded-[10px] border border-[color:var(--cliply-border)] bg-[color:var(--cliply-panel-strong)] px-4 py-3 text-[13px] text-[color:var(--cliply-muted)] shadow-[var(--cliply-shadow-dialog)]"
       >
         {label}
       </div>
@@ -117,7 +128,10 @@ function DialogLoadingFallback({ label }: { label: string }) {
   );
 }
 
-export function AppWindow() {
+export function AppWindow({ initialPresentation }: { initialPresentation?: WindowPresentation } = {}) {
+  const { presentation, requestPresentation, presentationError } = useWindowPresentation(initialPresentation);
+  const quick = presentation === "quick";
+  const [quickSession, setQuickSession] = useState(0);
   const searchBarRef = useRef<ClipboardSearchBarHandle>(null);
   const {
     state,
@@ -127,6 +141,7 @@ export function AppWindow() {
     settings,
     dialogs,
     setQuery,
+    resetQuickView,
     setFilter,
     selectItem,
     runMockAction,
@@ -141,7 +156,7 @@ export function AppWindow() {
     clearActionStatus,
     toggleMonitoring,
     handleGlobalKeyDown,
-  } = useClipboardStore();
+  } = useClipboardStore({ order: quick ? "recent" : "pinned", loadDetail: !quick });
   const { windowPinned, setWindowPinned } = useUiStore();
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [imageViewerItem, setImageViewerItem] = useState<ClipboardItem | null>(null);
@@ -164,8 +179,36 @@ export function AppWindow() {
     settingsRef.current = settings;
   }, [settings]);
 
+  const openManager = useCallback(() => { void requestPresentation("manager"); }, [requestPresentation]);
+  const openQuickPanel = useCallback(() => {
+    void requestPresentation("quick").then((ok) => {
+      if (ok) { resetQuickView(); closeDialogs(); setQuickSession((value) => value + 1); }
+    });
+  }, [closeDialogs, requestPresentation, resetQuickView]);
+  const openManagerSettings = useCallback(() => {
+    void requestPresentation("manager").then((ok) => { if (ok) openSettings(); });
+  }, [openSettings, requestPresentation]);
+  const openManagerClearHistory = useCallback(() => {
+    void requestPresentation("manager").then((ok) => { if (ok) requestClearHistory(); });
+  }, [requestClearHistory, requestPresentation]);
+
   useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    let dispose: (() => void) | undefined;
+    void listen("cliply-quick-opened", () => {
+      if (cancelled) return;
+      resetQuickView(); closeDialogs(); setContextMenu(null); setImageViewerItem(null);
+      setQuickSession((value) => value + 1);
+    }).then((unlisten) => { if (cancelled) unlisten(); else dispose = unlisten; });
+    return () => { cancelled = true; dispose?.(); };
+  }, [closeDialogs, resetQuickView]);
+
+  useEffect(() => {
+    if (quick) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (dialogs.settings || dialogs.about || dialogs.clearHistory) return;
       if (event.key.toLowerCase() === "k" && event.ctrlKey) {
         event.preventDefault();
         searchBarRef.current?.focus();
@@ -196,12 +239,13 @@ export function AppWindow() {
         return;
       }
 
+      if (event.key === "Enter" && event.target instanceof Element && event.target.closest("button")) return;
       handleGlobalKeyDown(event);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [contextMenu, handleGlobalKeyDown, imageViewerItem]);
+  }, [contextMenu, dialogs.settings, dialogs.about, dialogs.clearHistory, handleGlobalKeyDown, imageViewerItem, quick]);
 
   useEffect(() => {
     const blockDefaultContextMenu = (event: Event) => {
@@ -216,20 +260,52 @@ export function AppWindow() {
   }, []);
 
   useEffect(() => {
-    if (settings.focusSearchOnOpen) {
+    if (!quick && settings.focusSearchOnOpen) {
       searchBarRef.current?.focus();
     }
-  }, [settings.focusSearchOnOpen]);
+  }, [settings.focusSearchOnOpen, quick]);
 
   useEffect(() => {
     const theme = resolveCliplyThemeFromSettings({
-      ...settings,
-      autoTheme: { ...settings.autoTheme, enabled: false },
+      theme: settings.theme,
+      themeName: settings.themeName,
+      accentColor: settings.accentColor,
       systemPrefersDark,
     });
     applyCliplyTheme(theme);
     storeCliplyThemeName(theme.name);
-  }, [settings, systemPrefersDark]);
+  }, [settings.theme, settings.themeName, settings.accentColor, systemPrefersDark]);
+
+  useEffect(() => {
+    if (quick || typeof window === "undefined") {
+      return;
+    }
+
+    let timeoutId: number | undefined;
+    let idleId: number | undefined;
+    const warmDialogs = () => {
+      preloadSettingsDialog();
+      preloadAboutDialog();
+    };
+
+    const idleWindow = window as Window &
+      Partial<Pick<Window, "requestIdleCallback" | "cancelIdleCallback">>;
+
+    if (typeof idleWindow.requestIdleCallback === "function") {
+      idleId = idleWindow.requestIdleCallback(warmDialogs, { timeout: 1200 });
+    } else {
+      timeoutId = window.setTimeout(warmDialogs, 600);
+    }
+
+    return () => {
+      if (idleId !== undefined && typeof idleWindow.cancelIdleCallback === "function") {
+        idleWindow.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [quick]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -281,24 +357,13 @@ export function AppWindow() {
       return;
     }
 
-    let cancelled = false;
-    let removeListeners: Array<() => void> = [];
-    void Promise.all([
+    return trackEventListeners([
       listen("cliply-open-settings", openSettings),
       listen("cliply-open-about", openAbout),
       listen("cliply-open-clear-history", requestClearHistory),
-    ]).then((listeners) => {
-      if (cancelled) {
-        listeners.forEach((unlisten) => unlisten());
-      } else {
-        removeListeners = listeners;
-      }
+    ], () => {
+      console.warn("未能注册全部托盘菜单事件");
     });
-
-    return () => {
-      cancelled = true;
-      removeListeners.forEach((unlisten) => unlisten());
-    };
   }, [openAbout, openSettings, requestClearHistory]);
 
   const onToggleWindowPin = useCallback(async () => {
@@ -318,6 +383,12 @@ export function AppWindow() {
     searchBarRef.current?.focus();
     searchBarRef.current?.select();
   }, []);
+
+  const resetListFilters = useCallback(() => {
+    searchBarRef.current?.clear();
+    setFilter("all");
+    searchBarRef.current?.focus();
+  }, [setFilter]);
 
   const applyTypeFilter = useCallback(
     (nextFilter: ClipboardFilter) => {
@@ -419,15 +490,41 @@ export function AppWindow() {
 
   return (
     <main className="cliply-root" onContextMenu={showAppContextMenu}>
-      <div className="cliply-window relative flex flex-col">
+      <div className={`cliply-window relative flex flex-col${quick ? " cliply-window-quick" : ""}`}>
+        {presentationError ? <div role="alert" className="px-3 py-2 text-xs text-[color:var(--cliply-danger)]">{presentationError}</div> : null}
+        {quick ? (
+          <QuickPastePanel
+            key={quickSession}
+            items={filteredItems}
+            selectedId={state.selectedId ?? filteredItems[0]?.id ?? null}
+            query={state.query}
+            filter={state.filter === "pinned" ? "pinned" : "all"}
+            loading={state.loading}
+            errorMessage={state.listErrorMessage ?? state.monitoringErrorMessage}
+            monitoringPaused={settings.pauseMonitoring}
+            shortcut={settings.globalShortcut}
+            onQueryChange={setQuery}
+            onFilterChange={setFilter}
+            onSelectItem={selectItem}
+            onAction={runClipboardAction}
+            onOpenManager={openManager}
+            onOpenSettings={openManagerSettings}
+            onHide={() => void hideMainWindow()}
+            onToggleMonitoring={toggleMonitoring}
+            onClearHistory={openManagerClearHistory}
+          />
+        ) : <>
         <TitleBar
           windowPinned={windowPinned}
+          onOpenQuickPanel={openQuickPanel}
           monitoringPaused={settings.pauseMonitoring}
           onToggleWindowPin={onToggleWindowPin}
           onOpenSettings={openSettings}
           onOpenAbout={openAbout}
           onClearHistory={requestClearHistory}
           onToggleMonitoring={toggleMonitoring}
+          onPrefetchSettings={preloadSettingsDialog}
+          onPrefetchAbout={preloadAboutDialog}
         />
         <div className="cliply-app-shell min-h-0 flex-1">
           <section className="cliply-main-stage min-h-0 min-w-0">
@@ -438,8 +535,8 @@ export function AppWindow() {
                   query={state.query}
                   onQueryChange={setQuery}
                 />
-                <span className="cliply-result-summary shrink-0 rounded-md border border-[color:var(--cliply-border-soft)] px-2.5 tabular-nums">
-                  {resultSummary({
+                <span className="cliply-result-summary shrink-0 tabular-nums" role="status">
+                  {state.loading ? "正在读取…" : state.listErrorMessage ? "" : resultSummary({
                     query: state.query,
                     filter: state.filter,
                     shownCount: filteredItems.length,
@@ -463,6 +560,7 @@ export function AppWindow() {
                   hasQuery={state.query.length > 0}
                   filter={state.filter}
                   onFilterChange={setFilter}
+                  onResetFilters={resetListFilters}
                   loading={state.loading}
                   errorMessage={state.listErrorMessage}
                   onSelectItem={selectItem}
@@ -470,18 +568,19 @@ export function AppWindow() {
                   onPasteItem={pasteItem}
                   onItemContextMenu={showContextMenu}
                 />
-                <ClipboardDetailPane
+                {(filteredItems.length > 0 || state.loading) && <ClipboardDetailPane
                   item={selectedItem}
                   errorMessage={state.detailErrorMessage}
                   onAction={runClipboardAction}
                   onContextMenu={showContextMenu}
                   onOpenImage={openImageViewer}
-                />
+                />}
               </div>
             </div>
           </section>
         </div>
         <FooterShortcuts monitoringPaused={settings.pauseMonitoring} />
+        </>}
         <GlobalToast
           toast={!dialogs.settings && actionStatus ? actionStatusToToast(actionStatus) : null}
           onClose={clearActionStatus}

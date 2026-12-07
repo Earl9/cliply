@@ -1,12 +1,12 @@
 use crate::error::CliplyError;
 use crate::logger;
+use crate::runtime::AppContext;
 use crate::services::{database_service, sync_cleanup_service};
 use rusqlite::{params, Connection};
 use std::collections::HashSet;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
 
 // Soft-deleted items keep their rows for sync tombstones, but their image
 // files were never removed from disk. This background pass reclaims them and
@@ -19,7 +19,7 @@ pub struct BlobCleanupResult {
     pub freed_bytes: u64,
 }
 
-pub fn start_blob_cleanup_task(app: AppHandle) {
+pub fn start_blob_cleanup_task(app: AppContext) {
     let result = thread::Builder::new()
         .name("cliply-blob-cleanup".to_string())
         .spawn(move || {
@@ -69,7 +69,7 @@ pub fn start_blob_cleanup_task(app: AppHandle) {
     }
 }
 
-pub fn run_blob_cleanup(app: &AppHandle) -> Result<BlobCleanupResult, CliplyError> {
+pub fn run_blob_cleanup(app: &AppContext) -> Result<BlobCleanupResult, CliplyError> {
     let connection = database_service::acquire(app)?;
     let mut result = BlobCleanupResult::default();
 
@@ -150,7 +150,7 @@ fn collect_deleted_sync_blob_paths(
 /// at all (e.g. rows hard-lost to a restored backup). File names start with
 /// the item id, so membership is checked against live item ids.
 fn remove_orphan_blob_dir_files(
-    app: &AppHandle,
+    app: &AppContext,
     connection: &Connection,
     result: &mut BlobCleanupResult,
 ) -> Result<(), CliplyError> {
@@ -163,10 +163,7 @@ fn remove_orphan_blob_dir_files(
     }
     drop(statement);
 
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| CliplyError::StorageUnavailable(error.to_string()))?;
+    let app_data_dir = app.data_dir().to_path_buf();
 
     for child in ["images", "thumbnails", "sync-images"] {
         let dir = app_data_dir.join("blobs").join(child);
