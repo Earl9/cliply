@@ -17,12 +17,12 @@ the app and the installer. WebView2 is not required.
 1. On Windows 10/11 (x64), download `Cliply_*_x64-modern-installer.exe` from
    [GitHub Releases](https://github.com/Earl9/cliply/releases).
 2. Run the installer, choose the installation folder, and launch Cliply.
-3. Copy some text or an image, press `Ctrl + V` to open the quick paste panel,
-   then double-click an item or press `Enter` to paste it into the previous app.
+3. Copy some text or an image, open Cliply with the global shortcut, select an
+   item, and press `Enter` to paste it into the previous app.
 
-The default shortcut opens Cliply instead of pasting immediately. Change it in
-**Settings → Shortcuts** if you prefer another key combination. Existing saved
-shortcuts and local history are preserved when upgrading.
+The current source defaults to `Alt + V` for quick paste. The installer published
+with `v0.4.1-beta.14` defaults to `Ctrl + Shift + V`. Upgrades keep your saved
+shortcut and local history. To see or change your shortcut, open **Settings → Shortcuts**.
 
 ## Screenshots
 
@@ -66,7 +66,7 @@ Native quick paste windows with sample data.
 
 **Window and tray**
 
-- Global shortcut to open the window (default `Ctrl + V`, customizable)
+- Global shortcut to open the window (default `Alt + V`, customizable)
 - Always-on-top window and system tray menu
 - Start on boot, start minimized to tray, and a switch to pause capture
 
@@ -96,7 +96,7 @@ Native quick paste windows with sample data.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl + V` | Open the preferred window mode; quick paste by default (global, customizable) |
+| `Alt + V` | Open the preferred window mode (defaults to quick paste) |
 | `↑` / `↓` | Select an item |
 | `Enter` | Paste the selected item |
 | `Shift + Enter` | Paste as plain text |
@@ -106,10 +106,8 @@ Native quick paste windows with sample data.
 | `Ctrl + K` | Focus the search box |
 | `Esc` | Step back: close the image viewer, close the context menu, clear the search box, then hide the window |
 
-Editing shortcuts keep their native behavior inside text fields. The global shortcut can be changed in
-**Settings → Shortcuts**. Existing saved shortcuts are preserved. With the default
-shortcut, `Ctrl + V` opens Cliply; select an item and press `Enter` to paste it into
-the previous app.
+With the default settings, `Alt + V` opens Cliply and `Ctrl + V` pastes normally
+in the active app. Editing shortcuts keep their native behavior inside text fields.
 
 ## Privacy
 

@@ -79,8 +79,9 @@ fn capture(window: HWND, output: &std::path::Path) {
         );
         GdiFlush();
         let pixels = std::slice::from_raw_parts(bits as *const u8, (width * height * 4) as usize);
+        let (pixels, _) = pixels.as_chunks::<4>();
         let rgba: Vec<u8> = pixels
-            .chunks_exact(4)
+            .iter()
             .flat_map(|p| [p[2], p[1], p[0], 255])
             .collect();
         SelectObject(memory, old);

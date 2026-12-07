@@ -181,7 +181,8 @@ fn image_to_dib(image: &DynamicImage) -> Result<Vec<u8>, CliplyError> {
         let src_row = &raw[src_start..src_start + row_bytes];
         let dst_row = &mut pixels[dst_start..dst_start + row_bytes];
         dst_row.copy_from_slice(src_row);
-        for pixel in dst_row.chunks_exact_mut(4) {
+        let (row_pixels, _) = dst_row.as_chunks_mut::<4>();
+        for pixel in row_pixels {
             pixel.swap(0, 2);
         }
     }

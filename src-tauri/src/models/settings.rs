@@ -115,7 +115,7 @@ impl Default for CliplySettings {
                 "KeePassXC".to_string(),
                 "Windows Credential Manager".to_string(),
             ],
-            global_shortcut: "Ctrl+V".to_string(),
+            global_shortcut: "Alt+V".to_string(),
             theme: "light".to_string(),
             theme_name: "t3-code".to_string(),
             accent_color: "#1B4ED8".to_string(),

@@ -227,9 +227,9 @@ Function FinishPageCreate
   EnableWindow $mui.Button.Cancel 0
   SendMessage $mui.Button.Next ${WM_SETTEXT} 0 "STR:完成"
   ${If} $IsUpdateMode == "1"
-    !insertmacro MUI_HEADER_TEXT "Cliply 更新完成" "使用 Ctrl + Shift + V 打开剪贴板历史记录。"
+    !insertmacro MUI_HEADER_TEXT "Cliply 更新完成" "使用已设置的快捷键打开剪贴板历史记录。"
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Cliply 安装完成" "使用 Ctrl + Shift + V 打开剪贴板历史记录。"
+    !insertmacro MUI_HEADER_TEXT "Cliply 安装完成" "默认使用 Alt + V 打开剪贴板历史记录。"
   ${EndIf}
 
   nsDialogs::Create 1018
@@ -252,7 +252,7 @@ Function FinishPageCreate
   SendMessage $0 ${WM_SETFONT} $FontHero 1
   SetCtlColors $0 "${CLIPLY_TEXT}" "${CLIPLY_WHITE}"
 
-  ${NSD_CreateLabel} 61u 33u 230u 14u "使用 Ctrl + Shift + V 打开剪贴板历史记录。"
+  ${NSD_CreateLabel} 61u 33u 230u 14u "在设置的“快捷键”页可查看或修改唤起组合键。"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $FontSubtitle 1
   SetCtlColors $0 "${CLIPLY_TEXT_SECONDARY}" "${CLIPLY_WHITE}"

@@ -70,7 +70,7 @@ export const defaultSettingsState: CliplySettings = {
   saveHtml: true,
   saveSensitive: false,
   ignoreApps: ["1Password", "Bitwarden", "KeePass", "KeePassXC", "Windows Credential Manager"],
-  globalShortcut: "Ctrl+V",
+  globalShortcut: "Alt+V",
   theme: "light",
   themeName: "t3-code",
   accentColor: "#1B4ED8",

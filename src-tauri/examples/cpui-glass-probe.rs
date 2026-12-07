@@ -101,10 +101,8 @@ fn capture(window: HWND, path: &std::path::Path) -> Vec<u8> {
             0
         );
         let bgra = std::slice::from_raw_parts(bits as *const u8, (width * height * 4) as usize);
-        let rgba: Vec<u8> = bgra
-            .chunks_exact(4)
-            .flat_map(|p| [p[2], p[1], p[0], 255])
-            .collect();
+        let (bgra, _) = bgra.as_chunks::<4>();
+        let rgba: Vec<u8> = bgra.iter().flat_map(|p| [p[2], p[1], p[0], 255]).collect();
         SelectObject(memory, old);
         DeleteObject(bitmap);
         DeleteDC(memory);
@@ -231,9 +229,11 @@ impl cpui::App for Probe {
                 DwmFlush();
             }
             let second = capture(address as HWND, &output.join("glass-red.png"));
-            let delta: u64 = first
-                .chunks_exact(4)
-                .zip(second.chunks_exact(4))
+            let (first_pixels, _) = first.as_chunks::<4>();
+            let (second_pixels, _) = second.as_chunks::<4>();
+            let delta: u64 = first_pixels
+                .iter()
+                .zip(second_pixels)
                 .map(|(a, b)| {
                     a[..3]
                         .iter()
@@ -242,13 +242,13 @@ impl cpui::App for Probe {
                         .sum::<u64>()
                 })
                 .sum();
-            let changed = first
-                .chunks_exact(4)
-                .zip(second.chunks_exact(4))
+            let changed = first_pixels
+                .iter()
+                .zip(second_pixels)
                 .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) > 8))
                 .count();
-            let black = second
-                .chunks_exact(4)
+            let black = second_pixels
+                .iter()
                 .filter(|p| p[0] < 8 && p[1] < 8 && p[2] < 8)
                 .count();
             let rect = *click_rect.lock().unwrap();
