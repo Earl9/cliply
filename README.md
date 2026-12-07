@@ -20,7 +20,7 @@ the app and the installer. WebView2 is not required.
 3. Copy some text or an image, open Cliply with the global shortcut, select an
    item, and press `Enter` to paste it into the previous app.
 
-The current source defaults to `Alt + V` for quick paste. The installer published
+Starting with `v0.4.1-beta.15`, new installations default to `Alt + V` for quick paste. The installer published
 with `v0.4.1-beta.14` defaults to `Ctrl + Shift + V`. Upgrades keep your saved
 shortcut and local history. To see or change your shortcut, open **Settings → Shortcuts**.
 

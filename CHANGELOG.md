@@ -7,6 +7,20 @@ semantic versioning where practical during the beta period.
 
 ## Unreleased
 
+## 0.4.1-beta.15 - 2026-12-08
+
+### 更新
+
+- 主程序与安装器迁移至 CPUI 0.1.4 原生 Rust 界面，支持快速粘贴与历史管理两种窗口模式。
+- 新安装默认使用 `Alt + V` 唤起 Cliply，升级沿用已保存的快捷键。
+- 更新中英文 README 和浅色、深色快速粘贴小窗截图。
+
+### 修复
+
+- 修复窗口唤起、输入法 Esc、列表交互、透明合成与更多操作图标显示问题。
+- 加固同步凭据保护、安装路径校验及更新包签名验证，保留用户数据。
+- 修复新版 Clippy 对像素遍历的检查错误，Windows CI 的主程序与安装器检查通过。
+
 ## 0.4.1-beta.14 - 2026-09-24
 
 ### Fixed
